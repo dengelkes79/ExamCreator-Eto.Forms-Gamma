@@ -74,18 +74,7 @@ public sealed partial class MainForm : Form
                 new SubMenuItem { Text = "&Help", Items = { about } }
             }
         };
-        var tools = new StackLayout
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Items =
-            {
-                ToolbarButton("+ New Exam", create), ToolbarButton("Open", open), ToolbarButton("Save", saveCopy),
-                new Panel { Width = 8 }, ToolbarButton("+ Add Question", addChoice),
-                ToolbarButton("+ Case Study", addCase), ToolbarButton("Preview", preview)
-            }
-        };
-        var header = new Panel { BackgroundColor = Purple, Padding = new Padding(14, 7), Content = tools };
+        var header = CreateExamToolbar(open);
         welcome = CreateWelcome(create);
         emptyExplorer = CreateEmptyExplorer();
 
@@ -127,6 +116,61 @@ public sealed partial class MainForm : Form
     }
 
     private static Label Heading(string text) => new() { Text = text, TextColor = Purple, Font = SystemFonts.Bold() };
+
+    private Control CreateExamToolbar(Command open)
+    {
+        var print = new Command { MenuText = "Print / Export PDF", Enabled = false };
+        var tools = new StackLayout
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Spacing = 5,
+            Items =
+            {
+                ToolbarIcon(open, graphics =>
+                {
+                    graphics.DrawLines(Ink, [new(2, 15.5f), new(2, 4.5f), new(7, 4.5f),
+                        new(9, 6.5f), new(16, 6.5f), new(16, 8.5f)]);
+                    graphics.DrawLines(Ink, [new(2, 15.5f), new(15.5f, 15.5f), new(18, 8.5f),
+                        new(5, 8.5f), new(2, 15.5f)]);
+                }),
+                ToolbarIcon(saveCopy, graphics =>
+                {
+                    graphics.DrawLines(Ink, [new(4, 2.5f), new(13, 2.5f), new(15.5f, 5),
+                        new(15.5f, 17.5f), new(4, 17.5f), new(4, 2.5f)]);
+                    graphics.DrawRectangle(Ink, 6.5f, 2.5f, 6, 5);
+                    graphics.DrawRectangle(Ink, 6.5f, 11.5f, 6.5f, 6);
+                }),
+                ToolbarIcon(print, graphics =>
+                {
+                    graphics.DrawRectangle(Ink, 5.5f, 2.5f, 9, 4.5f);
+                    graphics.DrawLines(Ink, [new(5.5f, 15), new(2.5f, 15), new(2.5f, 7),
+                        new(17.5f, 7), new(17.5f, 15), new(14.5f, 15)]);
+                    graphics.DrawRectangle(Ink, 5.5f, 12, 9, 5.5f);
+                    graphics.DrawLine(Ink, 14, 9.5f, 15.5f, 9.5f);
+                }),
+                new Panel { Width = 1, Height = 24, BackgroundColor = Color.FromRgb(0xe2ddeb) },
+                new Button { Command = addCase, Text = "+ Case Study", Height = 30 }
+            }
+        };
+        return new Panel
+        {
+            BackgroundColor = Color.FromRgb(0xfdfcfe), Padding = new Padding(14, 5),
+            Content = tools
+        };
+    }
+
+    private static Button ToolbarIcon(Command command, Action<Graphics> draw)
+    {
+        var image = new Bitmap(20, 20, PixelFormat.Format32bppRgba);
+        using (var graphics = new Graphics(image))
+            draw(graphics);
+        return new Button
+        {
+            Command = command, Text = string.Empty, Image = image, ImagePosition = ButtonImagePosition.Overlay,
+            ToolTip = command.MenuText.TrimEnd('.'), Width = 34, Height = 30
+        };
+    }
 
     private static Button ToolbarButton(string text, Command command)
     {
