@@ -216,17 +216,30 @@ public sealed partial class MainForm : Form
                 Orientation = Orientation.Horizontal, Spacing = 4,
                 Items =
                 {
-                    new Button { Text = "+ Practice Set", Enabled = false },
-                    new Button { Text = "+ Question", Enabled = false },
-                    new Button { Text = "↑", Enabled = false, Width = 29 },
-                    new Button { Text = "↓", Enabled = false, Width = 29 }
+                    ToolbarIcon(new Command { MenuText = "Add Practice Set", Enabled = false }, graphics =>
+                    {
+                        graphics.DrawLines(Ink, [new(3, 15), new(3, 5), new(7, 5), new(9, 7),
+                            new(17, 7), new(17, 15), new(3, 15)]);
+                        graphics.DrawLine(Ink, 8, 11, 13, 11);
+                        graphics.DrawLine(Ink, 10.5f, 8.5f, 10.5f, 13.5f);
+                    }),
+                    ToolbarIcon(new Command { MenuText = "Add Question", Enabled = false }, graphics =>
+                    {
+                        graphics.DrawLines(Ink, [new(5, 2.5f), new(11, 2.5f), new(15, 6.5f),
+                            new(15, 17.5f), new(5, 17.5f), new(5, 2.5f)]);
+                        graphics.DrawLines(Ink, [new(11, 2.5f), new(11, 6.5f), new(15, 6.5f)]);
+                        graphics.DrawLine(Ink, 7.5f, 11.5f, 12.5f, 11.5f);
+                        graphics.DrawLine(Ink, 10, 9, 10, 14);
+                    }),
+                    new Button { Text = "↑", ToolTip = "Move question up", Enabled = false, Width = 34, Height = 30 },
+                    new Button { Text = "↓", ToolTip = "Move question down", Enabled = false, Width = 34, Height = 30 }
                 }
             }),
             new TableRow(new TableCell(new TableLayout
             {
                 Spacing = new Size(4, 0),
-                Rows = { new TableRow(new TableCell(new TextBox { Enabled = false }, true),
-                    new Button { Text = "Find next", Enabled = false }) }
+                Rows = { new TableRow(new TableCell(new TextBox { PlaceholderText = "Find a question", Enabled = false }, true),
+                    new Button { Text = "Find next", Enabled = false, Height = 30 }) }
             }, true)),
             new TableRow(new Panel()) { ScaleHeight = true }
         }
