@@ -50,6 +50,46 @@ public sealed partial class MainForm
         return edit;
     }
 
+    private void AddCaseStudy()
+    {
+        if (exam is not { } current) return;
+        using var dialog = new Dialog { Title = "New Case Study", ClientSize = new Size(520, 350) };
+        var title = new TextBox { Text = "New Case Study" };
+        var scenario = new TextArea { Height = 190 };
+        var add = new Button { Text = "Create Case Study" };
+        var cancel = new Button { Text = "Cancel" };
+        dialog.DefaultButton = add;
+        dialog.AbortButton = cancel;
+        dialog.Content = new StackLayout
+        {
+            Padding = new Padding(12), Spacing = 8, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Items = { Heading("Title"), title, Heading("Scenario"), scenario,
+                new StackLayout { Orientation = Orientation.Horizontal, Spacing = 8, Items = { add, cancel } } }
+        };
+        cancel.Click += (_, _) => dialog.Close();
+        add.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(title.Text))
+            {
+                MessageBox.Show(dialog, "Enter a case study title.");
+                return;
+            }
+            var study = current.AddCaseStudy(title.Text, scenario.Text);
+            dialog.Close();
+            ShowExam(current, study);
+        };
+        dialog.ShowModal(this);
+    }
+
+    private void DeleteSelectedCaseStudy()
+    {
+        if (exam is not { } current || selected is not { Kind: "Case Study", Data: { } study }) return;
+        if (MessageBox.Show(this, "Delete this case study? Its questions will be kept.",
+            "Delete Case Study", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        current.DeleteCaseStudy(study);
+        ShowExam(current);
+    }
+
     private void EditChoice(JsonObject? question)
     {
         if (exam is not { } current) return;
@@ -57,6 +97,8 @@ public sealed partial class MainForm
             ClientSize = new Size(660, 620), MinimumSize = new Size(480, 450) };
         string? setId = selected?.Data is { } item ? ExamDocument.Value(item,
             selected.Kind == "Practice Set" ? "Id" : "PracticeSetId") : null;
+        string? caseId = selected?.Data is { } caseItem ? ExamDocument.Value(caseItem,
+            selected.Kind == "Case Study" ? "Id" : "CaseStudyId") : null;
         var answerType = new DropDown { DataStore = new[] { "Single select", "Multiple select" },
             SelectedIndex = question != null && ExamDocument.Flag(question, "MultipleSelect") ? 1 : 0 };
         var stem = new TextArea { Height = 105, Text = question == null ? "" : ExamDocument.Value(question, "Stem") };
@@ -136,7 +178,7 @@ public sealed partial class MainForm
                 }
                 bool multiple = answerType.SelectedIndex == 1;
                 var saved = question;
-                if (saved == null) saved = current.AddChoiceQuestion(setId, stem.Text, explanation.Text, multiple, answers.ToArray(), correct.ToArray());
+                if (saved == null) saved = current.AddChoiceQuestion(setId, caseId, stem.Text, explanation.Text, multiple, answers.ToArray(), correct.ToArray());
                 else current.EditChoiceQuestion(saved, stem.Text, explanation.Text, multiple, answers.ToArray(), correct.ToArray());
                 dialog.Close();
                 ShowExam(current, saved);

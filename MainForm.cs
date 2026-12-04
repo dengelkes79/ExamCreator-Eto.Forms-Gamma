@@ -22,6 +22,8 @@ public sealed partial class MainForm : Form
     private readonly Command closeExam = new() { MenuText = "Close Exam", Enabled = false };
     private readonly Command saveCopy = new() { MenuText = "Save Exam Copy...", Enabled = false };
     private readonly Command addChoice = new() { MenuText = "Add Question...", Enabled = false };
+    private readonly Command addCase = new() { MenuText = "New Case Study...", Enabled = false };
+    private readonly Command deleteCase = new() { MenuText = "Delete Case Study...", Enabled = false };
     private ExamDocument? exam;
     private ExamNode? selected;
     private bool previewLoaded;
@@ -42,6 +44,8 @@ public sealed partial class MainForm : Form
 
         var create = new Command { MenuText = "New Exam...", Shortcut = Application.Instance.CommonModifier | Keys.N };
         create.Executed += (_, _) => NewExam();
+        addCase.Executed += (_, _) => AddCaseStudy();
+        deleteCase.Executed += (_, _) => DeleteSelectedCaseStudy();
         addChoice.Executed += (_, _) => EditChoice(null);
         var open = new Command { MenuText = "Open Exam...", Shortcut = Application.Instance.CommonModifier | Keys.O };
         open.Executed += (_, _) => OpenExam();
@@ -50,7 +54,7 @@ public sealed partial class MainForm : Form
         Closing += (_, eventArgs) => { if (!CanDiscardChanges()) eventArgs.Cancel = true; };
         var exit = new Command { MenuText = "Exit" };
         exit.Executed += (_, _) => Close();
-        Menu = new MenuBar { Items = { new SubMenuItem { Text = "&File", Items = { create, open, saveCopy, closeExam, exit } }, new SubMenuItem { Text = "&Question", Items = { addChoice } } } };
+        Menu = new MenuBar { Items = { new SubMenuItem { Text = "&File", Items = { create, open, saveCopy, closeExam, exit } }, new SubMenuItem { Text = "&Question", Items = { addChoice, addCase, deleteCase } } } };
         var newButton = new Button { Text = "New Exam..." };
         newButton.Click += (_, _) => NewExam();
         var addButton = new Button { Text = "Add Question..." };
@@ -150,7 +154,7 @@ public sealed partial class MainForm : Form
     {
         exam = null;
         explorer.DataStore = null;
-        closeExam.Enabled = saveCopy.Enabled = addChoice.Enabled = false;
+        closeExam.Enabled = saveCopy.Enabled = addChoice.Enabled = addCase.Enabled = false;
         Title = "CertExam Studio | Eto Designer";
         ShowSelection(null);
         status.Text = "Open a .cesx exam to begin.";
@@ -171,7 +175,7 @@ public sealed partial class MainForm : Form
         void AddGroup(string name, string kind, JsonObject? data, JsonObject[] members)
         {
             var branch = new ExamNode($"{name} ({members.Length})", data, kind);
-            branch.Expanded = focus != null && members.Contains(focus);
+            branch.Expanded = focus != null && (data == focus || members.Contains(focus));
             foreach (var item in members)
             {
                 string label = ExamDocument.Value(item, "Name", "Question");
@@ -194,17 +198,18 @@ public sealed partial class MainForm : Form
         exam = opened;
         explorer.DataStore = new TreeGridItemCollection { root };
         var active = focus == null ? root : root.Children.OfType<ExamNode>()
-            .SelectMany(branch => branch.Children.OfType<ExamNode>()).FirstOrDefault(node => node.Data == focus) ?? root;
+            .SelectMany(branch => branch.Children.OfType<ExamNode>().Prepend(branch)).FirstOrDefault(node => node.Data == focus) ?? root;
         explorer.SelectedItem = active;
         ShowSelection(active);
         RefreshExamTitle();
-        closeExam.Enabled = saveCopy.Enabled = addChoice.Enabled = true;
+        closeExam.Enabled = saveCopy.Enabled = addChoice.Enabled = addCase.Enabled = true;
         status.Text = $"{System.IO.Path.GetFileName(opened.Path) ?? "New exam"}    |    {questions.Length} questions";
     }
 
     private void ShowSelection(ExamNode? node)
     {
         selected = node;
+        deleteCase.Enabled = node is { Kind: "Case Study", Data: not null };
         previewLoaded = false;
         candidateView.Content = null;
         tabs.SelectedIndex = 0;

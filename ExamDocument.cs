@@ -37,7 +37,31 @@ internal sealed class ExamDocument
         return new ExamDocument(null, data) { IsDirty = true };
     }
 
-    internal JsonObject AddChoiceQuestion(string? setId, string stem, string explanation,
+    internal JsonObject AddCaseStudy(string title, string scenario)
+    {
+        if (string.IsNullOrWhiteSpace(title)) throw new InvalidDataException("Enter a case study title.");
+        var study = new JsonObject
+        {
+            ["Id"] = Guid.NewGuid().ToString("N"), ["Title"] = title.Trim(),
+            ["Scenario"] = scenario, ["Exhibits"] = new JsonArray()
+        };
+        if (document["CaseStudies"] is null) document["CaseStudies"] = new JsonArray();
+        document["CaseStudies"]!.AsArray().Add(study);
+        IsDirty = true;
+        return study;
+    }
+
+    internal void DeleteCaseStudy(JsonObject study)
+    {
+        if (!Entries("CaseStudies").Contains(study)) return;
+        string id = Value(study, "Id");
+        foreach (var question in Questions.Where(question => id.Length > 0 && Value(question, "CaseStudyId") == id))
+            question.Remove("CaseStudyId");
+        document["CaseStudies"]!.AsArray().Remove(study);
+        IsDirty = true;
+    }
+
+    internal JsonObject AddChoiceQuestion(string? setId, string? caseId, string stem, string explanation,
         bool multiple, string[] choices, int[] correct)
     {
         var names = Questions.Select(question => Value(question, "Name")).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -50,6 +74,8 @@ internal sealed class ExamDocument
             ["Name"] = $"Question {index}", ["PracticeSetId"] = target,
             ["ObjectiveIds"] = new JsonArray(), ["Exhibits"] = new JsonArray(), ["Shuffle"] = true, ["Complexity"] = 5
         };
+        if (!string.IsNullOrEmpty(caseId) && Entries("CaseStudies").Any(study => Value(study, "Id") == caseId))
+            question["CaseStudyId"] = caseId;
         WriteChoices(question, stem, explanation, multiple, choices, correct);
         document["Questions"]!.AsArray().Add(question);
         IsDirty = true;
