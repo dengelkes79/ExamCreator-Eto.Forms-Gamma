@@ -1,0 +1,35 @@
+<Project Sdk="Eto.Forms/2.13.0">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <BuildPlatform Condition="'$(BuildPlatform)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">Wpf</BuildPlatform>
+    <BuildPlatform Condition="'$(BuildPlatform)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">Gtk</BuildPlatform>
+    <Nullable>enable</Nullable>
+    <RootNamespace>ExamCreator_Eto.Forms</RootNamespace>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(BuildPlatform)' == 'Wpf'">
+    <UseWPF>true</UseWPF>
+    <DefineConstants>$(DefineConstants);ETO_WPF</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BuildPlatform)' != 'Wpf'">
+    <Compile Remove="Platforms/Wpf/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BuildPlatform)' == 'Gtk'">
+    <EmbeddedResource Include="SelectPlacePreview.html" LogicalName="SelectPlacePreview.html" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.13" />
+  </ItemGroup>
+	<ItemGroup Condition="'$(BuildPlatform)' == 'Wpf'">
+		<None Update="THIRD-PARTY-NOTICES.TXT">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
+	</ItemGroup>
+	
+	<ItemGroup Condition="'$(BuildPlatform)' == 'Gtk'">
+		<None Update="THIRD-PARTY-NOTICES-LINUX.TXT" Link="THIRD-PARTY-NOTICES.TXT">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
+	</ItemGroup>
+
+
+</Project>

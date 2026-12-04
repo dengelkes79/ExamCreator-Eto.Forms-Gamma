@@ -1,0 +1,291 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text.Json.Nodes;
+using Eto.Drawing;
+using Eto.Forms;
+
+namespace ExamCreator_Eto.Forms;
+
+public sealed partial class MainForm : Form
+{
+    private static readonly Color Purple = Color.FromRgb(0x30206e);
+    private static readonly Color Lavender = Color.FromRgb(0xe9e1f9);
+    private static readonly Color Surface = Color.FromRgb(0xf5f1fb);
+    private static readonly Color Ink = Color.FromRgb(0x242037);
+    private readonly TreeGridView explorer = new() { ShowHeader = false };
+    private readonly Panel properties = new() { BackgroundColor = Colors.White };
+    private readonly Panel questionView = new() { BackgroundColor = Colors.White };
+    private readonly Panel candidateView = new() { BackgroundColor = Colors.White };
+    private readonly Label status = new() { Text = "Ready" };
+    private readonly TabControl tabs = new();
+    private readonly Command closeExam = new() { MenuText = "Close Exam", Enabled = false };
+    private readonly Command saveCopy = new() { MenuText = "Save Exam Copy...", Enabled = false };
+    private readonly Command addChoice = new() { MenuText = "Add Question...", Enabled = false };
+    private ExamDocument? exam;
+    private ExamNode? selected;
+    private bool previewLoaded;
+
+    private sealed class ExamNode(string text, JsonObject? data = null, string kind = "Exam") : TreeGridItem(text)
+    {
+        internal JsonObject? Data { get; } = data;
+        internal string Kind { get; } = kind;
+        internal string Name { get; } = text;
+    }
+
+    public MainForm()
+    {
+        Title = "CertExam Studio | Eto Designer";
+        ClientSize = new Size(1180, 780);
+        MinimumSize = new Size(820, 530);
+        BackgroundColor = Surface;
+
+        var create = new Command { MenuText = "New Exam...", Shortcut = Application.Instance.CommonModifier | Keys.N };
+        create.Executed += (_, _) => NewExam();
+        addChoice.Executed += (_, _) => EditChoice(null);
+        var open = new Command { MenuText = "Open Exam...", Shortcut = Application.Instance.CommonModifier | Keys.O };
+        open.Executed += (_, _) => OpenExam();
+        closeExam.Executed += (_, _) => { if (CanDiscardChanges()) ClearExam(); };
+        saveCopy.Executed += (_, _) => SaveExamCopy();
+        Closing += (_, eventArgs) => { if (!CanDiscardChanges()) eventArgs.Cancel = true; };
+        var exit = new Command { MenuText = "Exit" };
+        exit.Executed += (_, _) => Close();
+        Menu = new MenuBar { Items = { new SubMenuItem { Text = "&File", Items = { create, open, saveCopy, closeExam, exit } }, new SubMenuItem { Text = "&Question", Items = { addChoice } } } };
+        var newButton = new Button { Text = "New Exam..." };
+        newButton.Click += (_, _) => NewExam();
+        var addButton = new Button { Text = "Add Question..." };
+        addButton.Command = addChoice;
+        var openButton = new Button { Text = "Open Exam..." };
+        openButton.Click += (_, _) => OpenExam();
+        var title = new Label { Text = "CertExam Studio", TextColor = Colors.White,
+            Font = SystemFonts.Bold(17), VerticalAlignment = VerticalAlignment.Center };
+        var header = new Panel { BackgroundColor = Purple, Padding = new Padding(12, 8),
+            Content = new StackLayout { Orientation = Orientation.Horizontal, Spacing = 15, Items = { title, newButton, openButton, addButton } } };
+
+        explorer.Columns.Add(new GridColumn { DataCell = new TextBoxCell(0), AutoSize = true });
+        explorer.SelectedItemChanged += (_, _) => ShowSelection(explorer.SelectedItem as ExamNode);
+        var side = new Splitter
+        {
+            Orientation = Orientation.Vertical, Position = 390, Panel1MinimumSize = 130, Panel2MinimumSize = 110,
+            Panel1 = Section("Exam Explorer", explorer),
+            Panel2 = Section("Properties", properties)
+        };
+        tabs.Pages.Add(new TabPage { Text = "Question and Answer", Content = questionView });
+        tabs.Pages.Add(new TabPage { Text = "Student Preview", Content = candidateView });
+        tabs.SelectedIndexChanged += (_, _) => LoadPreview();
+        var workspace = new Splitter
+        {
+            Orientation = Orientation.Horizontal, Position = 305, FixedPanel = SplitterFixedPanel.Panel1,
+            Panel1MinimumSize = 210, Panel2MinimumSize = 380, Panel1 = side, Panel2 = tabs
+        };
+        Content = new TableLayout
+        {
+            Spacing = new Size(0, 6),
+            Rows =
+            {
+                new TableRow(new TableCell(header, scaleWidth: true)),
+                new TableRow(new TableCell(workspace, scaleWidth: true)) { ScaleHeight = true },
+                new TableRow(new Panel { Padding = new Padding(10, 4), Content = status })
+            }
+        };
+        ClearExam();
+    }
+
+    private static Label Heading(string text) => new() { Text = text, TextColor = Purple, Font = SystemFonts.Bold() };
+
+    private static Panel Section(string title, Control body) => new()
+    {
+        Padding = 5,
+        Content = new TableLayout
+        {
+            Rows =
+            {
+                new TableRow(new TableCell(new Panel { BackgroundColor = Lavender, Padding = 10, Content = Heading(title) }, true)),
+                new TableRow(new TableCell(body, true)) { ScaleHeight = true }
+            }
+        }
+    };
+
+    private void OpenExam()
+    {
+        if (!CanDiscardChanges()) return;
+        using var dialog = new OpenFileDialog();
+        dialog.Filters.Add(new FileFilter("CertExam Studio exam", ".cesx"));
+        if (dialog.ShowDialog(this) != DialogResult.Ok) return;
+        try { LoadExam(dialog.FileName); }
+        catch (Exception error) { MessageBox.Show(this, error.Message, "Could not open exam"); }
+    }
+
+    private bool CanDiscardChanges() => exam?.IsDirty != true ||
+        MessageBox.Show(this, "Discard unsaved changes to this exam?", "Unsaved changes",
+            MessageBoxButtons.YesNo) == DialogResult.Yes;
+
+    private void SaveExamCopy()
+    {
+        if (exam is not { } current) return;
+        using var dialog = new SaveFileDialog
+        {
+            FileName = current.Path is { } source ? Path.GetFileNameWithoutExtension(source) + " - Eto copy.cesx" : "New Exam.cesx"
+        };
+        dialog.Filters.Add(new FileFilter("CertExam Studio exam", ".cesx"));
+        if (dialog.ShowDialog(this) != DialogResult.Ok) return;
+        string path = dialog.FileName;
+        if (!path.EndsWith(".cesx", StringComparison.OrdinalIgnoreCase)) path += ".cesx";
+        try
+        {
+            current.SaveCopy(path);
+            RefreshExamTitle();
+            status.Text = "Saved copy: " + Path.GetFileName(path);
+        }
+        catch (Exception error) { MessageBox.Show(this, error.Message, "Could not save exam copy"); }
+    }
+
+    private void RefreshExamTitle()
+    {
+        if (exam is { } current)
+            Title = current.Title + (current.IsDirty ? "*" : "") + " | CertExam Studio";
+    }
+
+    private void ClearExam()
+    {
+        exam = null;
+        explorer.DataStore = null;
+        closeExam.Enabled = saveCopy.Enabled = addChoice.Enabled = false;
+        Title = "CertExam Studio | Eto Designer";
+        ShowSelection(null);
+        status.Text = "Open a .cesx exam to begin.";
+    }
+
+    internal void LoadExam(string path) => ShowExam(ExamDocument.Open(path));
+
+    private void ShowExam(ExamDocument opened, JsonObject? focus = null)
+    {
+        var root = new ExamNode(opened.Name) { Expanded = true };
+        var questions = opened.Questions;
+        var cases = opened.Entries("CaseStudies");
+        var sets = opened.Entries("PracticeSets");
+        string Id(JsonObject item) => ExamDocument.Value(item, "Id");
+        var caseIds = cases.Select(Id).ToHashSet();
+        var setIds = sets.Select(Id).ToHashSet();
+
+        void AddGroup(string name, string kind, JsonObject? data, JsonObject[] members)
+        {
+            var branch = new ExamNode($"{name} ({members.Length})", data, kind);
+            branch.Expanded = focus != null && members.Contains(focus);
+            foreach (var item in members)
+            {
+                string label = ExamDocument.Value(item, "Name", "Question");
+                branch.Children.Add(new ExamNode(label, item, "Question"));
+            }
+            root.Children.Add(branch);
+        }
+
+        string CaseId(JsonObject item) => ExamDocument.Value(item, "CaseStudyId");
+        string SetId(JsonObject item) => ExamDocument.Value(item, "PracticeSetId");
+        foreach (var set in sets)
+            AddGroup(ExamDocument.Value(set, "Title", "Practice set"), "Practice Set", set,
+                questions.Where(item => !caseIds.Contains(CaseId(item)) && SetId(item) == Id(set)).ToArray());
+        foreach (var study in cases)
+            AddGroup(ExamDocument.Value(study, "Title", "Case study"), "Case Study", study,
+                questions.Where(item => CaseId(item) == Id(study)).ToArray());
+        var other = questions.Where(item => !caseIds.Contains(CaseId(item)) && !setIds.Contains(SetId(item))).ToArray();
+        if (other.Length > 0) AddGroup("Other questions", "Practice Set", null, other);
+
+        exam = opened;
+        explorer.DataStore = new TreeGridItemCollection { root };
+        var active = focus == null ? root : root.Children.OfType<ExamNode>()
+            .SelectMany(branch => branch.Children.OfType<ExamNode>()).FirstOrDefault(node => node.Data == focus) ?? root;
+        explorer.SelectedItem = active;
+        ShowSelection(active);
+        RefreshExamTitle();
+        closeExam.Enabled = saveCopy.Enabled = addChoice.Enabled = true;
+        status.Text = $"{System.IO.Path.GetFileName(opened.Path) ?? "New exam"}    |    {questions.Length} questions";
+    }
+
+    private void ShowSelection(ExamNode? node)
+    {
+        selected = node;
+        previewLoaded = false;
+        candidateView.Content = null;
+        tabs.SelectedIndex = 0;
+        if (exam is not { } open)
+        {
+            properties.Content = null;
+            questionView.Content = Details(("CertExam Studio", "Open an exam from File or the toolbar."));
+            return;
+        }
+        if (node is { Kind: "Question", Data: { } item })
+        {
+            var objectiveIds = (item["ObjectiveIds"] as JsonArray)?.Select(id => (string?)id).ToHashSet() ?? [];
+            var objectives = open.Entries("Objectives").Where(objective =>
+                objectiveIds.Contains(ExamDocument.Value(objective, "Id")))
+                .Select(objective => (ExamDocument.Value(objective, "Code") + " " + ExamDocument.Value(objective, "Title")).Trim());
+            properties.Content = Details(("Question", node.Name), ("Answer type", ExamDocument.AnswerType(item)),
+                ("Exam objectives", string.Join(Environment.NewLine, objectives.DefaultIfEmpty("Unassigned"))));
+            var body = new StackLayout { Padding = 12, Spacing = 9, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            body.Items.Add(Heading("Question"));
+            body.Items.Add(new TextArea { Text = ExamDocument.Value(item, "Stem"), ReadOnly = true, Height = 155 });
+            if (item["Choices"] is JsonArray choices && choices.Count > 0 && item["Pbq"] is not JsonObject)
+            {
+                var correct = (item["Correct"] as JsonArray)?.Select(index => (int?)index).ToHashSet() ?? [];
+                body.Items.Add(Heading("Answer choices"));
+                for (int i = 0; i < choices.Count; i++)
+                    body.Items.Add(new Label { Wrap = WrapMode.Word,
+                        Text = $"{(char)('A' + i)}. {(string?)choices[i]}" + (correct.Contains(i) ? "  (Correct)" : "") });
+            }
+            body.Items.Add(Heading("Explanation"));
+            body.Items.Add(new TextArea { Text = ExamDocument.Value(item, "Explanation"), ReadOnly = true, Height = 165 });
+            var questionContent = new Scrollable { Content = body };
+            if ((CreateDesignerButton(item) ?? CreateChoiceEditButton(item)) is { } edit)
+            {
+                var toolbar = new Panel
+                {
+                    BackgroundColor = Surface, Padding = new Padding(12, 7),
+                    Content = new StackLayout { Orientation = Orientation.Horizontal, Items = { edit } }
+                };
+                questionView.Content = new TableLayout
+                {
+                    Rows =
+                    {
+                        new TableRow(new TableCell(toolbar, true)),
+                        new TableRow(new TableCell(questionContent, true)) { ScaleHeight = true }
+                    }
+                };
+            }
+            else questionView.Content = questionContent;
+            return;
+        }
+        if (node is { Kind: not "Exam" })
+        {
+            properties.Content = Details(("Type", node.Kind), ("Name", node.Name), ("Questions", node.Children.Count.ToString()));
+            questionView.Content = Details((node.Name, node.Data is { } data ? ExamDocument.Value(data, "Scenario") : ""));
+            return;
+        }
+        properties.Content = Details(("Exam name", open.Name), ("Questions", open.Questions.Length.ToString()),
+            ("Objectives", open.Entries("Objectives").Length.ToString()));
+        questionView.Content = Details(("Exam Properties", open.Title), ("Exam number", open.Property("Number")),
+            ("File version", open.Property("Version")), ("Passing score", open.Property("PassingScore")),
+            ("Time limit (minutes)", open.Property("TimeLimit")), ("Reporting template", open.Property("ExamTemplate", "Automatic")),
+            ("Description", open.Property("Description")));
+    }
+
+    private static Scrollable Details(params (string Label, string Value)[] values)
+    {
+        var layout = new StackLayout { Padding = 12, Spacing = 7, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        foreach (var (label, value) in values)
+        {
+            layout.Items.Add(Heading(label));
+            if (!string.IsNullOrWhiteSpace(value)) layout.Items.Add(new Label { Text = value, TextColor = Ink, Wrap = WrapMode.Word });
+        }
+        return new Scrollable { Content = layout };
+    }
+
+    private void LoadPreview()
+    {
+        if (tabs.SelectedIndex != 1 || previewLoaded) return;
+        previewLoaded = true;
+        candidateView.Content = selected is { Kind: "Question", Data: { } question }
+            ? CreateCandidate(question) ?? CreateChoicePreview(question) ?? Details(("Student Preview", "Interactive preview is available for choice questions and Select and Place."))
+            : Details(("Student Preview", "Select a question in Exam Explorer."));
+    }
+}

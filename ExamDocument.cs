@@ -1,0 +1,211 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+
+namespace ExamCreator_Eto.Forms;
+
+internal sealed class ExamDocument
+{
+    private readonly JsonObject document;
+    internal string? Path { get; }
+    internal string Name => Value(document, "Name", "Exam");
+    internal string Title => Value(document, "Title", Name);
+    internal JsonObject[] Questions => Entries("Questions");
+    internal bool IsDirty { get; private set; }
+
+    private ExamDocument(string? path, JsonObject document)
+    {
+        Path = path;
+        this.document = document;
+    }
+
+    internal static ExamDocument Create(string title, string number)
+    {
+        if (string.IsNullOrWhiteSpace(title)) throw new InvalidDataException("Enter an exam title.");
+        var set = new JsonObject { ["Id"] = Guid.NewGuid().ToString("N"), ["Title"] = "Practice Set 1" };
+        var data = new JsonObject
+        {
+            ["SchemaVersion"] = 5, ["Name"] = "Exam1", ["Title"] = title.Trim(), ["Number"] = number.Trim(),
+            ["Version"] = "1.0", ["PassingScore"] = "800", ["TimeLimit"] = "120", ["Description"] = "",
+            ["ShowDescription"] = false, ["ExamTemplate"] = "automatic", ["PracticeSets"] = new JsonArray(set),
+            ["Questions"] = new JsonArray(), ["CaseStudies"] = new JsonArray(),
+            ["Sections"] = new JsonArray(), ["Objectives"] = new JsonArray()
+        };
+        return new ExamDocument(null, data) { IsDirty = true };
+    }
+
+    internal JsonObject AddChoiceQuestion(string? setId, string stem, string explanation,
+        bool multiple, string[] choices, int[] correct)
+    {
+        var names = Questions.Select(question => Value(question, "Name")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int index = 1;
+        while (names.Contains($"Question {index}")) index++;
+        var sets = Entries("PracticeSets");
+        string? target = sets.Any(set => Value(set, "Id") == setId) ? setId : sets.FirstOrDefault()?["Id"]?.GetValue<string>();
+        var question = new JsonObject
+        {
+            ["Name"] = $"Question {index}", ["PracticeSetId"] = target,
+            ["ObjectiveIds"] = new JsonArray(), ["Exhibits"] = new JsonArray(), ["Shuffle"] = true, ["Complexity"] = 5
+        };
+        WriteChoices(question, stem, explanation, multiple, choices, correct);
+        document["Questions"]!.AsArray().Add(question);
+        IsDirty = true;
+        return question;
+    }
+
+    internal void EditChoiceQuestion(JsonObject question, string stem, string explanation,
+        bool multiple, string[] choices, int[] correct)
+    {
+        if (!CanEditChoice(question) || !Questions.Contains(question))
+            throw new InvalidDataException("This question is not available in the plain-text choice editor.");
+        var edited = question.DeepClone().AsObject();
+        WriteChoices(edited, stem, explanation, multiple, choices, correct);
+        if (JsonNode.DeepEquals(question, edited)) return;
+        foreach (string key in new[] { "Stem", "Explanation", "MultipleSelect", "Choices", "Correct" })
+            question[key] = edited[key]?.DeepClone();
+        IsDirty = true;
+    }
+
+    internal static bool CanEditChoice(JsonObject question) =>
+        (AnswerType(question) is "Single select" or "Multiple select") && question["Choices"] is JsonArray &&
+        string.IsNullOrEmpty(Value(question, "StemRich")) && string.IsNullOrEmpty(Value(question, "ExplanationRich")) &&
+        (question["ChoiceRich"] is not JsonArray rich || rich.All(item => string.IsNullOrEmpty((string?)item)));
+
+    private static void WriteChoices(JsonObject question, string stem, string explanation, bool multiple,
+        string[] choices, int[] correct)
+    {
+        if (string.IsNullOrWhiteSpace(stem)) throw new InvalidDataException("Enter the question prompt.");
+        if (choices.Length is < 2 or > 26 || choices.Any(string.IsNullOrWhiteSpace))
+            throw new InvalidDataException("Enter between 2 and 26 answer choices.");
+        if (correct.Length == 0 || (!multiple && correct.Length != 1) ||
+            correct.Distinct().Count() != correct.Length || correct.Any(i => i < 0 || i >= choices.Length))
+            throw new InvalidDataException(multiple ? "Mark at least one correct answer." : "Mark exactly one correct answer.");
+        question["Stem"] = stem;
+        question["Explanation"] = explanation;
+        question["MultipleSelect"] = multiple;
+        question["Choices"] = System.Text.Json.JsonSerializer.SerializeToNode(choices);
+        question["Correct"] = System.Text.Json.JsonSerializer.SerializeToNode(correct);
+    }
+
+    internal static ExamDocument Open(string path)
+    {
+        using var database = Connect(path, SqliteOpenMode.ReadOnly);
+        database.Open();
+        using var command = database.CreateCommand();
+        command.CommandText = "SELECT schema_version, payload FROM exam_document WHERE id = 1";
+        using var reader = command.ExecuteReader();
+        if (!reader.Read() || reader.GetInt32(0) is < 1 or > 5 ||
+            JsonNode.Parse(reader.GetString(1)) is not JsonObject source || source["Questions"] is not JsonArray)
+            throw new InvalidDataException("This file does not contain a supported CertExam Studio exam.");
+        return new ExamDocument(path, source);
+    }
+
+    internal bool UpdatePlacement(JsonObject question, JsonObject placement)
+    {
+        if (!Flag(question, "IsSelectPlace") || !Questions.Contains(question))
+            throw new InvalidDataException("Select a Select and Place question from this exam.");
+
+        if (placement["Objects"] is not JsonArray regions)
+            throw new InvalidDataException("The designer returned no region list.");
+        double width = Number(placement, "Width");
+        double height = Number(placement, "Height");
+        if (string.IsNullOrEmpty(Value(placement, "Background")) || width <= 0 || height <= 0 ||
+            !double.IsFinite(width) || !double.IsFinite(height))
+            throw new InvalidDataException("A background image and valid canvas dimensions are required.");
+        var identifiers = new HashSet<string>(StringComparer.Ordinal);
+        var sources = new HashSet<string>(StringComparer.Ordinal);
+        var targets = new List<JsonObject>();
+        foreach (var entry in regions)
+        {
+            if (entry is not JsonObject region || Value(region, "Id") is not { Length: > 0 } id || !identifiers.Add(id))
+                throw new InvalidDataException("Each region must have a unique ID.");
+            double x = Number(region, "X"), y = Number(region, "Y");
+            double w = Number(region, "Width"), h = Number(region, "Height");
+            if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(w) || !double.IsFinite(h) ||
+                x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width + .001 || y + h > height + .001)
+                throw new InvalidDataException("Every region must fit inside the answer-area image.");
+            if (Flag(region, "IsTarget")) targets.Add(region);
+            else sources.Add(id);
+        }
+        if (targets.Count == 0 || targets.Any(target => !sources.Contains(Value(target, "CorrectSourceId"))))
+            throw new InvalidDataException("Assign a correct source to every target on the Solution tab.");
+
+        var updated = question["Pbq"]?.DeepClone().AsObject() ?? new JsonObject();
+        foreach (string key in new[] { "Background", "Width", "Height", "Objects" })
+            updated[key] = placement[key]?.DeepClone();
+        if (JsonNode.DeepEquals(question["Pbq"], updated)) return false;
+        question["Pbq"] = updated;
+        IsDirty = true;
+        return true;
+    }
+
+    private static double Number(JsonObject item, string key) =>
+        item[key] is JsonValue value && value.TryGetValue<double>(out double number) ? number : double.NaN;
+
+    internal void SaveCopy(string destination)
+    {
+        string target = System.IO.Path.GetFullPath(destination);
+        if (File.Exists(target)) throw new IOException("Choose a new filename for the exam copy.");
+        string temporary = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(target)!, $".certexam-{Guid.NewGuid():N}.cesx");
+        try
+        {
+            using (var output = Connect(temporary, SqliteOpenMode.ReadWriteCreate))
+            {
+                output.Open();
+                if (Path is { } path)
+                {
+                    using var source = Connect(path, SqliteOpenMode.ReadOnly);
+                    source.Open();
+                    source.BackupDatabase(output);
+                }
+
+                using var command = output.CreateCommand();
+                if (Path == null)
+                {
+                    command.CommandText = "CREATE TABLE exam_document (id INTEGER PRIMARY KEY CHECK (id = 1), schema_version INTEGER NOT NULL, payload TEXT NOT NULL)";
+                    command.ExecuteNonQuery();
+                }
+                command.CommandText = Path == null
+                    ? "INSERT INTO exam_document (id, schema_version, payload) VALUES (1, 5, $payload)"
+                    : "UPDATE exam_document SET payload = $payload WHERE id = 1";
+                command.Parameters.AddWithValue("$payload", document.ToJsonString());
+                if (command.ExecuteNonQuery() != 1) throw new IOException("Could not save the exam copy.");
+            }
+
+            File.Move(temporary, target);
+            IsDirty = false;
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    private static SqliteConnection Connect(string path, SqliteOpenMode mode) =>
+        new(new SqliteConnectionStringBuilder { DataSource = path, Mode = mode, Pooling = false }.ToString());
+
+    internal JsonObject[] Entries(string key) =>
+        (document[key] as JsonArray)?.OfType<JsonObject>().ToArray() ?? [];
+
+    internal string Property(string key, string fallback = "") => Value(document, key, fallback);
+
+    internal static string Value(JsonObject item, string key, string fallback = "") =>
+        item[key] is JsonValue value && value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text)
+            ? text : fallback;
+
+    internal static bool Flag(JsonObject item, string key) =>
+        item[key] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+
+    internal static string AnswerType(JsonObject item)
+    {
+        if (item["LogAnalysis"] is JsonObject) return "Log analysis";
+        foreach (var (flag, label) in new (string, string)[]
+        {
+            ("IsHotArea", "Hotspot"), ("IsSelectPlace", "Select and Place"), ("IsDropdown", "Dropdown"),
+            ("IsMatrix", "Matrix"), ("IsSequencing", "Sequencing"), ("IsFreeText", "Free text"),
+            ("IsNetworkTopology", "Network topology"), ("IsCommandLine", "Command-line simulation")
+        })
+            if (Flag(item, flag)) return label;
+        return Flag(item, "MultipleSelect") ? "Multiple select" : "Single select";
+    }
+}

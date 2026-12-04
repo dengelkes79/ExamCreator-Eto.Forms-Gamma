@@ -1,0 +1,146 @@
+﻿License notice for Eto.Forms (v2.13.0)
+------------------------------------
+
+https://github.com/picoe/Eto.git at cc8231ac861740e73866c4c545ad41af29ee996d
+
+https://github.com/picoe/Eto
+
+(c) 2010-2025 by Curtis Wensley, 2012-2014 by Vivek Jhaveri and contributors
+
+Available at https://aka.ms/deprecateLicenseUrl
+
+Eto-LICENSE.txt
+
+
+License notice for Eto.Platform.Gtk (v2.13.0)
+------------------------------------
+
+https://github.com/picoe/Eto.git at cc8231ac861740e73866c4c545ad41af29ee996d
+
+https://github.com/picoe/Eto
+
+(c) 2010-2025 by Curtis Wensley, 2012-2014 by Vivek Jhaveri and contributors
+
+Available at https://aka.ms/deprecateLicenseUrl
+
+Eto-LICENSE.txt
+
+
+License notice for Microsoft.Data.Sqlite (v10.0.13)
+------------------------------------
+
+https://github.com/dotnet/dotnet at 4099f83977f4d29604a9aeb971fb0a7bc1d5f699
+
+https://docs.microsoft.com/dotnet/standard/data/sqlite/
+
+Copyright © Microsoft Corporation. All rights reserved.
+
+Licensed under MIT
+
+Available at https://licenses.nuget.org/MIT
+
+
+License notice for AtkSharp (v3.24.24.95)
+------------------------------------
+
+https://github.com/GtkSharp/GtkSharp
+
+
+License notice for CairoSharp (v3.24.24.95)
+------------------------------------
+
+https://github.com/GtkSharp/GtkSharp
+
+
+License notice for GdkSharp (v3.24.24.95)
+------------------------------------
+
+https://github.com/GtkSharp/GtkSharp
+
+
+License notice for GioSharp (v3.24.24.95)
+------------------------------------
+
+https://github.com/GtkSharp/GtkSharp
+
+
+License notice for GLibSharp (v3.24.24.95)
+------------------------------------
+
+https://github.com/GtkSharp/GtkSharp
+
+
+License notice for GtkSharp (v3.24.24.95)
+------------------------------------
+
+https://github.com/GtkSharp/GtkSharp
+
+
+License notice for Microsoft.Data.Sqlite.Core (v10.0.13)
+------------------------------------
+
+https://github.com/dotnet/dotnet at 4099f83977f4d29604a9aeb971fb0a7bc1d5f699
+
+https://docs.microsoft.com/dotnet/standard/data/sqlite/
+
+Copyright © Microsoft Corporation. All rights reserved.
+
+Licensed under MIT
+
+Available at https://licenses.nuget.org/MIT
+
+
+License notice for PangoSharp (v3.24.24.95)
+------------------------------------
+
+https://github.com/GtkSharp/GtkSharp
+
+
+License notice for SQLitePCLRaw.bundle_e_sqlite3 (v2.1.13)
+------------------------------------
+
+https://github.com/ericsink/SQLitePCL.raw
+
+Copyright 2014-2024 SourceGear, LLC
+
+Licensed under Apache-2.0
+
+Available at https://licenses.nuget.org/Apache-2.0
+
+
+License notice for SQLitePCLRaw.core (v2.1.13)
+------------------------------------
+
+https://github.com/ericsink/SQLitePCL.raw
+
+Copyright 2014-2024 SourceGear, LLC
+
+Licensed under Apache-2.0
+
+Available at https://licenses.nuget.org/Apache-2.0
+
+
+License notice for SQLitePCLRaw.lib.e_sqlite3 (v2.1.13)
+------------------------------------
+
+https://github.com/ericsink/SQLitePCL.raw
+
+Copyright 2014-2024 SourceGear, LLC
+
+Licensed under Apache-2.0
+
+Available at https://licenses.nuget.org/Apache-2.0
+
+
+License notice for SQLitePCLRaw.provider.e_sqlite3 (v2.1.13)
+------------------------------------
+
+https://github.com/ericsink/SQLitePCL.raw
+
+Copyright 2014-2024 SourceGear, LLC
+
+Licensed under Apache-2.0
+
+Available at https://licenses.nuget.org/Apache-2.0
+
+

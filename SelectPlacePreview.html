@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Question 207</title>
+<style>
+  body { font: 16px system-ui; color: #242037; margin: 20px; }
+  h1 { font-size: 1.35rem; color: #30206e; }
+  #stem { white-space: pre-line; max-width: 85ch; }
+  #board { position: relative; max-width: 100%; outline: 1px solid #ccc2da; overflow: hidden; }
+  #board img { position: absolute; width: 100%; height: 100%; pointer-events: none; }
+  .region { position: absolute; padding: 0; background: transparent; outline-offset: -2px;
+    border: 2px solid transparent; border-radius: 3px; }
+  .source { cursor: grab; }
+  .target { border-style: dashed; border-color: #786b92; }
+  .region:focus-visible, .region[aria-pressed=true], .target.over { border-color: #59419c; background: #59419c26; }
+  .crop { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  #tabs:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  #tabs [aria-selected=true] { background: #e8defa; border-color: #786b92; }
+  #design-tools:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:10px 0; }
+  #design-tools [aria-pressed=true] { background:#e8defa; border-color:#786b92; }
+  #zoom-level { color:#4d4260; white-space:nowrap; }
+  body.designer { margin:12px; }
+  .designer h1 { margin:0 0 10px; }
+  .designer #instructions { margin:8px 0; }
+  .designer #workspace { display:grid; grid-template-columns:minmax(0, 1fr) minmax(225px, 29%); gap:12px; }
+  .designer #workspace.candidate { grid-template-columns:minmax(0, 1fr); }
+  .designer #canvas { overflow:auto; min-height:280px; height:clamp(280px, 58vh, 720px);
+    border:1px solid #d8cfe5; background:#f6f2fb; box-sizing:border-box; }
+  .designer #canvas-stage { box-sizing:border-box; display:grid; place-items:center; min-width:100%; min-height:100%; padding:18px; }
+  .designer #board { max-width:none; background:white; }
+  .designer #region-panel:not([hidden]) { max-height:clamp(280px, 58vh, 720px); overflow:auto;
+    border:1px solid #d8cfe5; border-radius:5px; background:white; }
+  .designer #region-title { font-size:1rem; margin:0; padding:10px; background:#e9e1f9; color:#30206e; }
+  .designer #regions { list-style:none; margin:0; padding:8px; }
+  .designer #regions li { display:flex; flex-wrap:wrap; align-items:center; gap:5px; padding:4px 0; }
+  .designer #regions label { flex:1; min-width:95px; margin:0; }
+  .designer #regions input, .designer #regions select { max-width:100%; min-width:0; }
+  .designer #regions input { width:100%; }
+  .designer #regions [aria-pressed=true] { background:#e8defa; }
+  @media(max-width:680px) {
+    .designer #workspace { grid-template-columns:minmax(0, 1fr); }
+    .designer #canvas { min-height:210px; height:40vh; }
+    .designer #region-panel:not([hidden]) { max-height:26vh; }
+  }
+  #board[data-design] { touch-action: none; user-select: none; }
+  #board[data-design] .source { border-color: #286bb1; }
+  #board[data-design] .target { border: 2px solid #b6364a; }
+  #board[data-design] .region[aria-pressed=true] { outline: 2px solid #59419c; }
+  .draft-region { position: absolute; pointer-events: none; box-sizing: border-box; border: 2px dashed #59419c; }
+  #regions { padding-left: 24px; }
+  #regions li { margin: 5px 0; }
+  #regions label { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; }
+  .actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  button { font: inherit; padding: 5px 10px; }
+</style>
+</head>
+<body>
+<h1 id="question-name"></h1>
+__DESIGNER_TABS__
+<p id="stem"></p>
+<p id="instructions"></p>
+<div id="design-tools" role="toolbar" aria-label="Question design tools" hidden>
+  <button type="button" data-tool="move" aria-pressed="true">Select / Move</button>
+  <button type="button" data-tool="source" aria-pressed="false">Draw source (blue)</button>
+  <button type="button" data-tool="target" aria-pressed="false">Draw target (red)</button>
+  <button type="button" id="delete-selected" disabled>Delete selected</button>
+  <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+  <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+  <button type="button" id="zoom-actual">100%</button>
+  <button type="button" id="zoom-fit">Fit</button>
+  <output id="zoom-level"></output>
+</div>
+<div id="workspace">
+  <div id="canvas"><div id="canvas-stage"><div id="board" aria-label="Select and Place answer area"></div></div></div>
+  <aside id="region-panel" aria-labelledby="region-title" hidden>
+    <h2 id="region-title">Source and target regions</h2>
+    <ol id="regions" aria-label="Answer-area regions"></ol>
+  </aside>
+</div>
+<div class="actions">
+  <button id="reset">Reset placements</button>
+  <button id="check">Check Answer</button>
+  <button id="show">Show Answer</button>
+</div>
+<p id="status" role="status"></p>
+<script>
+  const question = __QUESTION_JSON__;
+  const authoring = __AUTHORING__;
+  const {Width: width, Height: height, Background: background, Objects: objects} = question.Pbq;
+  const byId = id => document.getElementById(id);
+  const board = byId('board');
+  const status = byId('status');
+  const reveal = byId('show');
+  const canvas = byId('canvas');
+  const stage = byId('canvas-stage');
+  const toolButtons = [...document.querySelectorAll('[data-tool]')];
+  let tool = 'move';
+  let zoom = null;
+  const regionList = byId('regions');
+  const reset = byId('reset');
+  const check = byId('check');
+  const placed = new Map();
+  const sourceButtons = new Map();
+  const targetButtons = new Map();
+  const dragType = 'application/x-certexam-source';
+  const sources = () => objects.filter(item => !item.IsTarget);
+  const targets = () => objects.filter(item => item.IsTarget);
+  let mode = 'preview';
+  let selected = null;
+  let showing = false;
+  let gesture = null;
+
+  if (authoring)
+    window.sendPlacementRegions = prefix => window.eto.postMessage(prefix + JSON.stringify(objects));
+  byId('question-name').textContent = question.Name || 'Select and Place';
+  byId('stem').textContent = question.Stem ?? '';
+  document.body.classList.toggle('designer', authoring);
+  board.style.width = width + 'px';
+  board.style.aspectRatio = width + ' / ' + height;
+  const mime = background.startsWith('iVBORw0KGgo') ? 'png' :
+    background.startsWith('/9j/') ? 'jpeg' : background.startsWith('R0lGOD') ? 'gif' :
+    background.startsWith('Qk') ? 'bmp' : null;
+  if (!mime) throw new Error('Unsupported answer-area image format.');
+  const image = document.createElement('img');
+  image.alt = 'Answer-area background';
+  image.src = 'data:image/' + mime + ';base64,' + background;
+
+  function setBounds(element, rect) {
+    element.style.left = rect.X / width * 100 + '%';
+    element.style.top = rect.Y / height * 100 + '%';
+    element.style.width = rect.Width / width * 100 + '%';
+    element.style.height = rect.Height / height * 100 + '%';
+  }
+
+  function addRegion(item) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.region = item.Id;
+    button.className = 'region ' + (item.IsTarget ? 'target' : 'source');
+    button.setAttribute('aria-label', item.Label);
+    setBounds(button, item);
+    board.append(button);
+    return button;
+  }
+
+  function fitScale() {
+    return Math.max(.1, Math.min(1, (canvas.clientWidth - 36) / width, (canvas.clientHeight - 36) / height));
+  }
+
+  function sizeCanvas() {
+    if (!authoring) return;
+    const scale = zoom ?? fitScale();
+    board.style.width = width * scale + 'px';
+    stage.style.width = width * scale + 36 + 'px';
+    stage.style.height = height * scale + 36 + 'px';
+    byId('zoom-level').textContent = Math.round(scale * 100) + '% | ' + width + ' × ' + height;
+  }
+
+  function setTool(value) {
+    tool = value;
+    for (const button of toolButtons)
+      button.setAttribute('aria-pressed', String(button.dataset.tool === value));
+  }
+
+  function removeRegion(item) {
+    objects.splice(objects.indexOf(item), 1);
+    for (const target of targets()) if (target.CorrectSourceId === item.Id) target.CorrectSourceId = null;
+    placed.clear();
+    if (selected === item.Id) selected = null;
+    render();
+  }
+
+  if (authoring) {
+    for (const button of toolButtons) button.onclick = () => setTool(button.dataset.tool);
+    byId('delete-selected').onclick = () => {
+      const item = objects.find(region => region.Id === selected);
+      if (mode === 'design' && item) removeRegion(item);
+    };
+    byId('zoom-out').onclick = () => { zoom = Math.max(.1, (zoom ?? fitScale()) / 1.25); sizeCanvas(); };
+    byId('zoom-in').onclick = () => { zoom = Math.min(4, (zoom ?? fitScale()) * 1.25); sizeCanvas(); };
+    byId('zoom-actual').onclick = () => { zoom = 1; sizeCanvas(); };
+    byId('zoom-fit').onclick = () => { zoom = null; sizeCanvas(); };
+    new ResizeObserver(() => { if (zoom === null && !gesture) sizeCanvas(); }).observe(canvas);
+  }
+
+  function select(id) {
+    selected = id;
+    byId('delete-selected').disabled = mode !== 'design' || !objects.some(item => item.Id === id);
+    for (const button of regionList.querySelectorAll('[data-select-region]'))
+      button.setAttribute('aria-pressed', String(button.dataset.selectRegion === id));
+    for (const button of board.querySelectorAll('[data-region]')) {
+      if (mode === 'design' || button.classList.contains('source'))
+        button.setAttribute('aria-pressed', String(button.dataset.region === id));
+    }
+  }
+
+  function drawTarget(target) {
+    const button = targetButtons.get(target.Id);
+    const id = mode === 'solution' || showing ? target.CorrectSourceId : placed.get(target.Id);
+    const source = sources().find(item => item.Id === id);
+    button.replaceChildren();
+    button.setAttribute('aria-label', target.Label + ': ' + (source?.Label ?? 'empty'));
+    if (!source) return;
+    const crop = document.createElement('span');
+    crop.className = 'crop';
+    const fragment = image.cloneNode();
+    fragment.alt = '';
+    setBounds(fragment, {X:-source.X / source.Width * width, Y:-source.Y / source.Height * height,
+      Width:width / source.Width * width, Height:height / source.Height * height});
+    crop.append(fragment);
+    button.append(crop);
+  }
+
+  function place(target, id) {
+    const source = sources().find(item => item.Id === id);
+    if (showing || !source) return;
+    if (mode === 'solution') {
+      target.CorrectSourceId = id;
+      renderRegionList();
+      status.textContent = source.Label + ' assigned to ' + target.Label + '.';
+    } else {
+      placed.set(target.Id, id);
+      status.textContent = placed.size + ' of ' + targets().length + ' targets filled.';
+    }
+    drawTarget(target);
+    select(null);
+  }
+
+  function renderRegionList() {
+    regionList.replaceChildren();
+    for (const item of mode === 'solution' ? targets() : objects) {
+      const row = document.createElement('li');
+      if (mode === 'solution') {
+        const label = document.createElement('label');
+        const mapping = document.createElement('select');
+        mapping.add(new Option('Choose source', ''));
+        for (const source of sources()) mapping.add(new Option(source.Label, source.Id));
+        mapping.value = item.CorrectSourceId ?? '';
+        mapping.onchange = () => {
+          item.CorrectSourceId = mapping.value || null;
+          drawTarget(item);
+        };
+        label.append(item.Label, mapping);
+        row.append(label);
+      } else {
+        const selectRegion = document.createElement('button');
+        selectRegion.textContent = item.IsTarget ? 'Target' : 'Source';
+        selectRegion.dataset.selectRegion = item.Id;
+        selectRegion.onclick = () => { setTool('move'); select(item.Id); };
+        row.append(selectRegion);
+        const label = document.createElement('label');
+        const name = document.createElement('input');
+        name.value = item.Label;
+        name.onchange = () => {
+          item.Label = name.value.trim() || item.Label;
+          render();
+        };
+        label.append('Label', name);
+        row.append(label);
+        const remove = document.createElement('button');
+        remove.textContent = 'Delete';
+        remove.onclick = () => removeRegion(item);
+        row.append(remove);
+      }
+      regionList.append(row);
+    }
+  }
+
+  function render() {
+    board.replaceChildren(image);
+    board.toggleAttribute('data-design', mode === 'design');
+    byId('stem').hidden = mode !== 'preview';
+    byId('design-tools').hidden = mode !== 'design';
+    byId('region-panel').hidden = mode === 'preview';
+    byId('workspace').classList.toggle('candidate', mode === 'preview');
+    byId('region-title').textContent = mode === 'solution' ? 'Correct source for each target' : 'Source and target regions';
+    document.querySelector('.actions').hidden = mode !== 'preview';
+    byId('instructions').textContent = mode === 'design'
+      ? 'Draw blue source rectangles and red target rectangles. Select / Move lets you drag an existing region.'
+      : mode === 'solution' ? 'Drag reusable sources to their correct targets or use the lists below.'
+      : 'Drag a source to a target, or select a source and then select a target. Sources are reusable.';
+    sourceButtons.clear();
+    targetButtons.clear();
+    if (mode === 'design') {
+      for (const item of objects) addRegion(item);
+    } else {
+      for (const item of sources()) {
+        const button = addRegion(item);
+        sourceButtons.set(item.Id, button);
+        button.draggable = !showing;
+        button.disabled = showing;
+        button.onclick = () => select(item.Id === selected ? null : item.Id);
+        button.ondragstart = event => {
+          event.dataTransfer.setData(dragType, item.Id);
+          event.dataTransfer.effectAllowed = 'copy';
+          select(item.Id);
+        };
+      }
+      for (const item of targets()) {
+        const button = addRegion(item);
+        targetButtons.set(item.Id, button);
+        drawTarget(item);
+        button.disabled = showing;
+        button.onclick = () => place(item, selected);
+        button.ondragover = event => {
+          if (!event.dataTransfer.types.includes(dragType)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+          button.classList.add('over');
+        };
+        button.ondragleave = () => button.classList.remove('over');
+        button.ondrop = event => {
+          event.preventDefault();
+          button.classList.remove('over');
+          place(item, event.dataTransfer.getData(dragType));
+        };
+      }
+    }
+    if (mode !== 'preview') renderRegionList();
+    select(selected);
+    sizeCanvas();
+    reveal.textContent = showing ? 'Hide Answer' : 'Show Answer';
+    reset.disabled = check.disabled = showing;
+  }
+
+  const clamp = (value, max) => Math.max(0, Math.min(max, value));
+  function point(event) {
+    const bounds = board.getBoundingClientRect();
+    return [clamp((event.clientX - bounds.left) / bounds.width * width, width),
+      clamp((event.clientY - bounds.top) / bounds.height * height, height)];
+  }
+  board.onpointerdown = event => {
+    if (!authoring || mode !== 'design' || event.button !== 0 || gesture) return;
+    const item = objects.find(region => region.Id === event.target.dataset.region);
+    if (tool === 'move' && !item) { select(null); return; }
+    event.preventDefault();
+    const [x, y] = point(event);
+    if (tool === 'move') {
+      select(item.Id);
+      gesture = {id:event.pointerId, x, y, item, element:event.target};
+    } else {
+      const element = document.createElement('span');
+      element.className = 'draft-region';
+      board.append(element);
+      gesture = {id:event.pointerId, x, y, element, isTarget:tool === 'target'};
+    }
+    board.setPointerCapture(event.pointerId);
+  };
+  board.onpointermove = event => {
+    if (gesture?.id !== event.pointerId) return;
+    const [x, y] = point(event);
+    const {item, x:startX, y:startY} = gesture;
+    gesture.bounds = item
+      ? {...item, X:clamp(item.X + x - startX, width - item.Width), Y:clamp(item.Y + y - startY, height - item.Height)}
+      : {X:Math.min(x,startX), Y:Math.min(y,startY), Width:Math.abs(x-startX), Height:Math.abs(y-startY)};
+    setBounds(gesture.element, gesture.bounds);
+  };
+  board.onpointerup = event => {
+    if (gesture?.id !== event.pointerId) return;
+    board.onpointermove(event);
+    const {item, bounds, isTarget} = gesture;
+    gesture = null;
+    if (item) Object.assign(item, bounds);
+    else if (bounds.Width >= 3 && bounds.Height >= 3) {
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2,'0')).join('');
+      const number = objects.filter(region => region.IsTarget === isTarget).length + 1;
+      objects.push({...bounds, Id:id, Label:(isTarget ? 'Target ' : 'Source ') + number,
+        IsTarget:isTarget, CorrectSourceId:null});
+      selected = id;
+    }
+    render();
+  };
+  board.onlostpointercapture = () => { if (gesture) { gesture = null; render(); } };
+
+  for (const tab of document.querySelectorAll('[role=tab]')) {
+    tab.onclick = () => {
+      if (tab.id === mode) return;
+      showing = false;
+      selected = null;
+      mode = tab.id;
+      status.textContent = '';
+      for (const other of document.querySelectorAll('[role=tab]'))
+        other.setAttribute('aria-selected', String(other === tab));
+      render();
+    };
+  }
+  reset.onclick = () => {
+    placed.clear();
+    select(null);
+    targets().forEach(drawTarget);
+    status.textContent = 'Placements cleared.';
+  };
+  check.onclick = () => {
+    const key = targets();
+    if (!key.length || key.some(target => !sources().some(source => source.Id === target.CorrectSourceId))) {
+      status.textContent = 'The answer key is incomplete.';
+      return;
+    }
+    const count = key.filter(target => placed.get(target.Id) === target.CorrectSourceId).length;
+    status.textContent = count + ' of ' + key.length + ' targets match the solution.';
+  };
+  reveal.onclick = () => {
+    showing = !showing;
+    selected = null;
+    render();
+    status.textContent = showing ? 'Showing the authored solution.' : 'Your placements restored.';
+  };
+  if (authoring) byId('design').click();
+  else render();
+</script>
+</body>
+</html>
