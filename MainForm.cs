@@ -183,7 +183,8 @@ public sealed partial class MainForm : Form
                 Spacing = new Size(4, 0),
                 Rows = { new TableRow(new TableCell(new TextBox { Enabled = false }, true),
                     new Button { Text = "Find next", Enabled = false }) }
-            }, true))
+            }, true)),
+            new TableRow(new Panel()) { ScaleHeight = true }
         }
     };
 
