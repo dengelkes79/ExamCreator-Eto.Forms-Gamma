@@ -57,24 +57,21 @@ public sealed partial class MainForm : Form
         open.Executed += (_, _) => OpenExam();
         closeExam.Executed += (_, _) => { if (CanDiscardChanges()) ClearExam(); };
         saveCopy.Executed += (_, _) => SaveExamCopy();
-        Closing += (_, eventArgs) => { if (!CanDiscardChanges()) eventArgs.Cancel = true; };
+        Closing += (_, eventArgs) =>
+        {
+            if (!CanDiscardChanges())
+            {
+                eventArgs.Cancel = true;
+                return;
+            }
+            closingWorkspace = true;
+        };
         var exit = new Command { MenuText = "Exit" };
         exit.Executed += (_, _) => Close();
         preview.Executed += (_, _) => tabs.SelectedIndex = 1;
         var about = new Command { MenuText = "About CertExam Studio" };
         about.Executed += (_, _) => MessageBox.Show(this, "CertExam Studio 2.0 · Gamma");
-        Menu = new MenuBar
-        {
-            Items =
-            {
-                new SubMenuItem { Text = "&File", Items = { create, open, saveCopy, closeExam, exit } },
-                new SubMenuItem { Text = "&View", Items = { preview } },
-                new SubMenuItem { Text = "E&xam", Items = { addCase, deleteCase } },
-                new SubMenuItem { Text = "&Question", Items = { addChoice } },
-                new SubMenuItem { Text = "&Help", Items = { about } }
-            }
-        };
-        var header = CreateExamToolbar(open);
+        var header = new Panel { Content = CreateExamToolbar(open) };
         welcome = CreateWelcome(create);
         emptyExplorer = CreateEmptyExplorer();
 
@@ -82,7 +79,7 @@ public sealed partial class MainForm : Form
         explorer.SelectedItemChanged += (_, _) => ShowSelection(explorer.SelectedItem as ExamNode);
         var side = new Splitter
         {
-            Orientation = Orientation.Vertical, Position = 400, Panel1MinimumSize = 130, Panel2MinimumSize = 110,
+            Orientation = Orientation.Vertical, Position = DefaultExplorerHeight, Panel1MinimumSize = 130, Panel2MinimumSize = 110,
             Panel1 = Section("Exam Explorer", explorerHost),
             Panel2 = Section("Properties", properties)
         };
@@ -91,9 +88,10 @@ public sealed partial class MainForm : Form
         tabs.SelectedIndexChanged += (_, _) => LoadPreview();
         var workspace = new Splitter
         {
-            Orientation = Orientation.Horizontal, Position = 270, FixedPanel = SplitterFixedPanel.Panel1,
+            Orientation = Orientation.Horizontal, Position = DefaultSidebarWidth, FixedPanel = SplitterFixedPanel.Panel1,
             Panel1MinimumSize = 210, Panel2MinimumSize = 380, Panel1 = side, Panel2 = editorHost
         };
+        ConfigureDocking(header, side, workspace, create, open, exit, about);
         Content = new TableLayout
         {
             Spacing = new Size(0, 6),
