@@ -18,12 +18,18 @@ public sealed partial class MainForm : Form
     private readonly Panel questionView = new() { BackgroundColor = Colors.White };
     private readonly Panel candidateView = new() { BackgroundColor = Colors.White };
     private readonly Label status = new() { Text = "Ready" };
+    private readonly Panel editorHost = new();
+    private readonly Panel explorerHost = new();
+    private readonly Label questionCount = new() { Text = "Questions: 0" };
     private readonly TabControl tabs = new();
     private readonly Command closeExam = new() { MenuText = "Close Exam", Enabled = false };
     private readonly Command saveCopy = new() { MenuText = "Save Exam Copy...", Enabled = false };
     private readonly Command addChoice = new() { MenuText = "Add Question...", Enabled = false };
     private readonly Command addCase = new() { MenuText = "New Case Study...", Enabled = false };
     private readonly Command deleteCase = new() { MenuText = "Delete Case Study...", Enabled = false };
+    private readonly Command preview = new() { MenuText = "Preview", Enabled = false };
+    private readonly Control welcome;
+    private readonly Control emptyExplorer;
     private ExamDocument? exam;
     private ExamNode? selected;
     private bool previewLoaded;
@@ -37,7 +43,7 @@ public sealed partial class MainForm : Form
 
     public MainForm()
     {
-        Title = "CertExam Studio | Eto Designer";
+        Title = "CertExam Studio 2.0";
         ClientSize = new Size(1180, 780);
         MinimumSize = new Size(820, 530);
         BackgroundColor = Surface;
@@ -54,24 +60,41 @@ public sealed partial class MainForm : Form
         Closing += (_, eventArgs) => { if (!CanDiscardChanges()) eventArgs.Cancel = true; };
         var exit = new Command { MenuText = "Exit" };
         exit.Executed += (_, _) => Close();
-        Menu = new MenuBar { Items = { new SubMenuItem { Text = "&File", Items = { create, open, saveCopy, closeExam, exit } }, new SubMenuItem { Text = "&Question", Items = { addChoice, addCase, deleteCase } } } };
-        var newButton = new Button { Text = "New Exam..." };
-        newButton.Click += (_, _) => NewExam();
-        var addButton = new Button { Text = "Add Question..." };
-        addButton.Command = addChoice;
-        var openButton = new Button { Text = "Open Exam..." };
-        openButton.Click += (_, _) => OpenExam();
-        var title = new Label { Text = "CertExam Studio", TextColor = Colors.White,
-            Font = SystemFonts.Bold(17), VerticalAlignment = VerticalAlignment.Center };
-        var header = new Panel { BackgroundColor = Purple, Padding = new Padding(12, 8),
-            Content = new StackLayout { Orientation = Orientation.Horizontal, Spacing = 15, Items = { title, newButton, openButton, addButton } } };
+        preview.Executed += (_, _) => tabs.SelectedIndex = 1;
+        var about = new Command { MenuText = "About CertExam Studio" };
+        about.Executed += (_, _) => MessageBox.Show(this, "CertExam Studio 2.0 · Gamma");
+        Menu = new MenuBar
+        {
+            Items =
+            {
+                new SubMenuItem { Text = "&File", Items = { create, open, saveCopy, closeExam, exit } },
+                new SubMenuItem { Text = "&View", Items = { preview } },
+                new SubMenuItem { Text = "E&xam", Items = { addCase, deleteCase } },
+                new SubMenuItem { Text = "&Question", Items = { addChoice } },
+                new SubMenuItem { Text = "&Help", Items = { about } }
+            }
+        };
+        var tools = new StackLayout
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Items =
+            {
+                ToolbarButton("+ New Exam", create), ToolbarButton("Open", open), ToolbarButton("Save", saveCopy),
+                new Panel { Width = 8 }, ToolbarButton("+ Add Question", addChoice),
+                ToolbarButton("+ Case Study", addCase), ToolbarButton("Preview", preview)
+            }
+        };
+        var header = new Panel { BackgroundColor = Purple, Padding = new Padding(14, 7), Content = tools };
+        welcome = CreateWelcome(create);
+        emptyExplorer = CreateEmptyExplorer();
 
         explorer.Columns.Add(new GridColumn { DataCell = new TextBoxCell(0), AutoSize = true });
         explorer.SelectedItemChanged += (_, _) => ShowSelection(explorer.SelectedItem as ExamNode);
         var side = new Splitter
         {
-            Orientation = Orientation.Vertical, Position = 390, Panel1MinimumSize = 130, Panel2MinimumSize = 110,
-            Panel1 = Section("Exam Explorer", explorer),
+            Orientation = Orientation.Vertical, Position = 400, Panel1MinimumSize = 130, Panel2MinimumSize = 110,
+            Panel1 = Section("Exam Explorer", explorerHost),
             Panel2 = Section("Properties", properties)
         };
         tabs.Pages.Add(new TabPage { Text = "Question and Answer", Content = questionView });
@@ -79,8 +102,8 @@ public sealed partial class MainForm : Form
         tabs.SelectedIndexChanged += (_, _) => LoadPreview();
         var workspace = new Splitter
         {
-            Orientation = Orientation.Horizontal, Position = 305, FixedPanel = SplitterFixedPanel.Panel1,
-            Panel1MinimumSize = 210, Panel2MinimumSize = 380, Panel1 = side, Panel2 = tabs
+            Orientation = Orientation.Horizontal, Position = 270, FixedPanel = SplitterFixedPanel.Panel1,
+            Panel1MinimumSize = 210, Panel2MinimumSize = 380, Panel1 = side, Panel2 = editorHost
         };
         Content = new TableLayout
         {
@@ -88,8 +111,16 @@ public sealed partial class MainForm : Form
             Rows =
             {
                 new TableRow(new TableCell(header, scaleWidth: true)),
-                new TableRow(new TableCell(workspace, scaleWidth: true)) { ScaleHeight = true },
-                new TableRow(new Panel { Padding = new Padding(10, 4), Content = status })
+                new TableRow(new TableCell(new Panel { Padding = new Padding(12, 6), Content = workspace }, scaleWidth: true)) { ScaleHeight = true },
+                new TableRow(new Panel
+                {
+                    Padding = new Padding(8, 4), BackgroundColor = Lavender,
+                    Content = new StackLayout
+                    {
+                        Orientation = Orientation.Horizontal, Spacing = 10,
+                        Items = { status, questionCount, new Label { Text = "CertExam Studio 2.0 · Gamma", TextColor = Ink } }
+                    }
+                })
             }
         };
         ClearExam();
@@ -97,18 +128,79 @@ public sealed partial class MainForm : Form
 
     private static Label Heading(string text) => new() { Text = text, TextColor = Purple, Font = SystemFonts.Bold() };
 
-    private static Panel Section(string title, Control body) => new()
+    private static Button ToolbarButton(string text, Command command)
     {
-        Padding = 5,
-        Content = new TableLayout
+        var button = new Button { Command = command, Height = 34 };
+        button.Text = text;
+        return button;
+    }
+
+    private static Control CreateWelcome(Command create)
+    {
+        var button = ToolbarButton("+ Create Standard Exam", create);
+        button.BackgroundColor = Color.FromRgb(0x408e85);
+        button.TextColor = Colors.White;
+        var center = new StackLayout
+        {
+            Spacing = 14, HorizontalContentAlignment = HorizontalAlignment.Center,
+            Items =
+            {
+                new Label { Text = "CertExam Studio", Font = SystemFonts.Bold(25), TextColor = Purple },
+                new Label { Text = "Create or open an exam to begin authoring.", TextColor = Ink },
+                button
+            }
+        };
+        return Card(new TableLayout
         {
             Rows =
             {
-                new TableRow(new TableCell(new Panel { BackgroundColor = Lavender, Padding = 10, Content = Heading(title) }, true)),
-                new TableRow(new TableCell(body, true)) { ScaleHeight = true }
+                new TableRow(null, null, null) { ScaleHeight = true },
+                new TableRow(new TableCell(null, true), new TableCell(center), new TableCell(null, true)),
+                new TableRow(null, null, null) { ScaleHeight = true }
             }
+        });
+    }
+
+    private static Control CreateEmptyExplorer() => new TableLayout
+    {
+        Padding = new Padding(10, 7),
+        Spacing = new Size(4, 5),
+        Rows =
+        {
+            new TableRow(new StackLayout
+            {
+                Orientation = Orientation.Horizontal, Spacing = 4,
+                Items =
+                {
+                    new Button { Text = "+ Practice Set", Enabled = false },
+                    new Button { Text = "+ Question", Enabled = false },
+                    new Button { Text = "↑", Enabled = false, Width = 29 },
+                    new Button { Text = "↓", Enabled = false, Width = 29 }
+                }
+            }),
+            new TableRow(new TableCell(new TableLayout
+            {
+                Spacing = new Size(4, 0),
+                Rows = { new TableRow(new TableCell(new TextBox { Enabled = false }, true),
+                    new Button { Text = "Find next", Enabled = false }) }
+            }, true))
         }
     };
+
+    private static Panel Card(Control body) => new()
+    {
+        Padding = 1, BackgroundColor = Color.FromRgb(0xe2ddeb),
+        Content = new Panel { BackgroundColor = Colors.White, Content = body }
+    };
+
+    private static Panel Section(string title, Control body) => Card(new TableLayout
+    {
+        Rows =
+        {
+            new TableRow(new TableCell(new Panel { BackgroundColor = Lavender, Padding = 10, Content = Heading(title) }, true)),
+            new TableRow(new TableCell(body, true)) { ScaleHeight = true }
+        }
+    });
 
     private void OpenExam()
     {
@@ -155,9 +247,12 @@ public sealed partial class MainForm : Form
         exam = null;
         explorer.DataStore = null;
         closeExam.Enabled = saveCopy.Enabled = addChoice.Enabled = addCase.Enabled = false;
-        Title = "CertExam Studio | Eto Designer";
+        Title = "CertExam Studio 2.0";
         ShowSelection(null);
-        status.Text = "Open a .cesx exam to begin.";
+        editorHost.Content = welcome;
+        explorerHost.Content = emptyExplorer;
+        status.Text = "Ready";
+        questionCount.Text = "Questions: 0";
     }
 
     internal void LoadExam(string path) => ShowExam(ExamDocument.Open(path));
@@ -196,6 +291,8 @@ public sealed partial class MainForm : Form
         if (other.Length > 0) AddGroup("Other questions", "Practice Set", null, other);
 
         exam = opened;
+        editorHost.Content = tabs;
+        explorerHost.Content = explorer;
         explorer.DataStore = new TreeGridItemCollection { root };
         var active = focus == null ? root : root.Children.OfType<ExamNode>()
             .SelectMany(branch => branch.Children.OfType<ExamNode>().Prepend(branch)).FirstOrDefault(node => node.Data == focus) ?? root;
@@ -203,12 +300,14 @@ public sealed partial class MainForm : Form
         ShowSelection(active);
         RefreshExamTitle();
         closeExam.Enabled = saveCopy.Enabled = addChoice.Enabled = addCase.Enabled = true;
-        status.Text = $"{System.IO.Path.GetFileName(opened.Path) ?? "New exam"}    |    {questions.Length} questions";
+        status.Text = System.IO.Path.GetFileName(opened.Path) ?? "New exam";
+        questionCount.Text = $"Questions: {questions.Length}";
     }
 
     private void ShowSelection(ExamNode? node)
     {
         selected = node;
+        preview.Enabled = node?.Kind == "Question";
         deleteCase.Enabled = node is { Kind: "Case Study", Data: not null };
         previewLoaded = false;
         candidateView.Content = null;
@@ -216,7 +315,7 @@ public sealed partial class MainForm : Form
         if (exam is not { } open)
         {
             properties.Content = null;
-            questionView.Content = Details(("CertExam Studio", "Open an exam from File or the toolbar."));
+            questionView.Content = null;
             return;
         }
         if (node is { Kind: "Question", Data: { } item })
