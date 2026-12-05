@@ -18,8 +18,17 @@ button{font:inherit;border:1px solid #322673;border-radius:6px;background:#30206
 button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2px}
 .dropdown-response{font:inherit;max-width:100%;margin:2px 3px;padding:3px 5px}
 .dropdown-correct{display:inline-block;border:1px solid #176339;border-radius:4px;background:#eef8f0;color:#176339;padding:2px 6px}
-#dropdown-status{margin:10px 0}
-#feedback.dropdown-answer{background:#eff0fa;border-color:#dee2eb}
+#dropdown-status,#sequence-status{margin:10px 0}
+#sequence-attempt,#solved-sequence{padding-inline-start:2rem}
+#sequence-attempt li,#solved-sequence li{margin:6px 0;padding:6px 8px;border:1px solid #dee2eb;border-radius:5px}
+#sequence-attempt li[draggable=true]{cursor:grab}
+#sequence-attempt li[data-drop-target]{outline:2px solid #408e85}
+.sequence-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sequence-moves{display:flex;gap:5px;flex-shrink:0}
+.sequence-moves button{padding:3px 8px}
+.sequence-moves button:disabled,#check-sequence:disabled{opacity:.5;cursor:default}
+#solved-sequence li{background:#eef8f0;color:#176339;border-color:#a3cdb2}
+#feedback.dropdown-answer,#feedback.sequence-answer{background:#eff0fa;border-color:#dee2eb}
 #feedback{margin-top:16px;padding:13px;border:1px solid #e3d9ad;background:#fff9e1}h2{margin:0 0 8px;font-size:20px}
 </style>
 </head>
@@ -30,17 +39,24 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
 <div id="prompt"></div>
 <fieldset id="answers"><legend id="instructions">Select an answer</legend><div id="choices"></div></fieldset>
 <p id="empty-choices" hidden>No answer choices have been entered.</p>
+<section id="sequence-question" hidden aria-label="Ordering steps">
+  <p id="sequence-instructions">Drag the steps into order or use the up and down buttons.</p>
+  <ol id="sequence-attempt"></ol>
+</section>
 <div class="actions">
   <label id="review"><input type="checkbox"> Flag for review</label>
   <button type="button" id="check-dropdown" hidden>Check Answer</button>
+  <button type="button" id="check-sequence" hidden>Check Answer</button>
   <button type="button" id="show-answer">Show Answer</button>
 </div>
 <p id="dropdown-status" role="status" hidden></p>
+<p id="sequence-status" role="status" hidden></p>
 <section id="feedback" hidden tabindex="-1">
   <h2>Answer and explanation</h2>
   <p id="response-summary"><strong>Your answer</strong> <span id="response"></span></p>
   <p id="answer-summary"><strong>Correct answer</strong> <span id="key"></span></p>
   <div id="solved-prompt" hidden></div>
+  <ol id="solved-sequence" hidden></ol>
   <div id="explanation"></div>
 </section>
 </main>
@@ -74,7 +90,8 @@ const choices = data.choices.map((answer, index) => {
   byId('choices').append(row);
   return {row, input, letter, correct:correct.has(answer.index)};
 });
-if (data.dropdown) setupDropdown(data.dropdown);
+if (data.sequencing) setupSequence(data.sequencing);
+else if (data.dropdown) setupDropdown(data.dropdown);
 else byId('show-answer').addEventListener('click', () => {
   byId('response').textContent = choices.filter(choice => choice.input.checked).map(choice => choice.letter).join(', ') || 'Unanswered';
   byId('key').textContent = choices.filter(choice => choice.correct).map(choice => choice.letter).join(', ') || 'No correct answer set';
@@ -87,6 +104,111 @@ else byId('show-answer').addEventListener('click', () => {
   byId('feedback').hidden = false;
   byId('feedback').focus();
 });
+function setupSequence(sequence) {
+  const show = byId('show-answer');
+  const check = byId('check-sequence');
+  const status = byId('sequence-status');
+  status.hidden = false;
+  if (sequence.Error) {
+    status.textContent = sequence.Error;
+    show.hidden = true;
+    return;
+  }
+
+  const list = byId('sequence-attempt');
+  const solved = byId('solved-sequence');
+  const feedback = byId('feedback');
+  const attempt = sequence.Steps.slice();
+  const texts = new Map(sequence.Steps.map(step => [step.Id, step.Text]));
+  let showing = false;
+  let dragged = null;
+  byId('sequence-question').hidden = false;
+  show.textContent = 'Show Answer';
+  show.setAttribute('aria-controls', 'feedback');
+  show.setAttribute('aria-expanded', 'false');
+  check.hidden = false;
+  feedback.classList.add('sequence-answer');
+  feedback.querySelector('h2').textContent = 'Answer';
+  solved.hidden = false;
+  for (const id of sequence.SolutionOrder) {
+    const item = document.createElement('li');
+    item.textContent = texts.get(id);
+    solved.append(item);
+  }
+
+  function move(from, to) {
+    if (showing || from < 0 || to < 0 || to >= attempt.length || from === to) return;
+    attempt.splice(to, 0, attempt.splice(from, 1)[0]);
+    status.textContent = 'Step moved to position ' + (to + 1) + '.';
+    render();
+    list.children[to].focus();
+  }
+
+  function render() {
+    list.replaceChildren();
+    attempt.forEach((step, index) => {
+      const item = document.createElement('li');
+      item.tabIndex = -1;
+      item.draggable = !showing;
+      item.ondragstart = event => {
+        dragged = index;
+        event.dataTransfer.setData('text/plain', step.Id);
+        event.dataTransfer.effectAllowed = 'move';
+      };
+      item.ondragend = () => { dragged = null; };
+      item.ondragover = event => {
+        if (dragged === null || showing) return;
+        event.preventDefault();
+        item.setAttribute('data-drop-target', '');
+      };
+      item.ondragleave = event => {
+        if (!item.contains(event.relatedTarget)) item.removeAttribute('data-drop-target');
+      };
+      item.ondrop = event => {
+        if (dragged === null) return;
+        event.preventDefault();
+        item.removeAttribute('data-drop-target');
+        const from = dragged;
+        dragged = null;
+        move(from, index);
+      };
+      const row = document.createElement('div');
+      row.className = 'sequence-row';
+      const text = document.createElement('span');
+      text.textContent = step.Text;
+      const buttons = document.createElement('span');
+      buttons.className = 'sequence-moves';
+      for (const [offset, label, symbol] of [[-1, 'up', '↑'], [1, 'down', '↓']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = symbol;
+        button.setAttribute('aria-label', 'Move step ' + (index + 1) + ' ' + label);
+        button.disabled = showing || index + offset < 0 || index + offset >= attempt.length;
+        button.onclick = () => move(index, index + offset);
+        buttons.append(button);
+      }
+      row.append(text, buttons);
+      item.append(row);
+      list.append(item);
+    });
+  }
+
+  check.onclick = () => {
+    status.textContent = attempt.every((step, index) => step.Id === sequence.SolutionOrder[index])
+      ? 'Correct order.' : 'The steps are not in the correct order.';
+  };
+  show.onclick = () => {
+    showing = !showing;
+    feedback.hidden = !showing;
+    show.textContent = showing ? 'Hide Answer' : 'Show Answer';
+    show.setAttribute('aria-expanded', String(showing));
+    check.disabled = showing;
+    status.textContent = '';
+    render();
+  };
+  render();
+}
+
 function setupDropdown(dropdown) {
   const prompt = byId('prompt');
   const status = byId('dropdown-status');

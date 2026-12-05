@@ -57,11 +57,27 @@ public sealed partial class MainForm
             }
         }
 
+        object? sequencing = null;
+        if (ExamDocument.Flag(question, "IsSequencing"))
+        {
+            try
+            {
+                var sequence = ExamDocument.ReadSequence(question);
+                sequencing = sequence.HasValidSolution
+                    ? new { sequence.Steps, sequence.SolutionOrder }
+                    : new { Error = "Add at least two steps and set the correct order in the Ordering PBQ Designer." };
+            }
+            catch (JsonException)
+            {
+                sequencing = new { Error = "The saved ordering steps could not be read." };
+            }
+        }
+
         var initial = new
         {
             stem = ExamRichReader.SafeFragment(ExamDocument.Value(question, "StemRich"), ExamDocument.Value(question, "Stem")),
             explanation = ExamRichReader.SafeFragment(ExamDocument.Value(question, "ExplanationRich"),
-                ExamDocument.Value(question, "Explanation", dropdown is null ? "No explanation was provided." : "")),
+                ExamDocument.Value(question, "Explanation", dropdown is null && sequencing is null ? "No explanation was provided." : "")),
             multiple = ExamDocument.Flag(question, "MultipleSelect"),
             choices = order.Select(index => new
             {
@@ -70,7 +86,8 @@ public sealed partial class MainForm
             }),
             correct = question["Correct"] as JsonArray ?? new JsonArray(),
             choiceQuestion,
-            dropdown
+            dropdown,
+            sequencing
         };
         string page = reader.ReadToEnd().Replace("/*PREVIEW_DATA*/ null", JsonSerializer.Serialize(initial), StringComparison.Ordinal);
         var browser = CreateHtmlView(page, payload =>

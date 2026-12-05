@@ -31,6 +31,8 @@ public sealed partial class MainForm
 
     private Button? CreateDesignerButton(JsonObject question)
     {
+        if (ExamDocument.Flag(question, "IsSequencing"))
+            return ActionButton("Open Ordering PBQ Designer...", () => OpenSequencingDesigner(question));
         if (ExamDocument.Flag(question, "IsDropdown"))
             return ActionButton("Open Dropdown PBQ Designer...", () => OpenDropdownDesigner(question));
 
