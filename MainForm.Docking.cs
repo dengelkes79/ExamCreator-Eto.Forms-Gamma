@@ -56,12 +56,12 @@ public sealed partial class MainForm
         var centerRight = new Splitter
         {
             Orientation = Orientation.Horizontal, FixedPanel = SplitterFixedPanel.Panel2,
-            Panel1 = editorHost, Panel1MinimumSize = 250, Panel2MinimumSize = 160
+            Panel1MinimumSize = 250, Panel2MinimumSize = 160
         };
         var workspace = new Splitter
         {
             Orientation = Orientation.Horizontal, FixedPanel = SplitterFixedPanel.Panel1,
-            Panel2 = centerRight, Panel1MinimumSize = 160, Panel2MinimumSize = 250
+            Panel2 = editorHost, Panel1MinimumSize = 160, Panel2MinimumSize = 250
         };
 
         DockItem? dragging = null;
@@ -72,6 +72,7 @@ public sealed partial class MainForm
         var leftEdge = DockTarget("Dock left", DockPosition.Left);
         var rightEdge = DockTarget("Dock right", DockPosition.Right);
         var floatTarget = DockTarget("Float window", DockPosition.Floating);
+        RegisterDropTarget(editorHost, DockPosition.Floating);
         targets.Content = new TableLayout
         {
             Spacing = new Size(6, 0),
@@ -102,8 +103,20 @@ public sealed partial class MainForm
             }
             if (hasRight != (centerRight.Panel2 != null))
             {
-                centerRight.Panel2 = hasRight ? right : null;
-                if (hasRight) centerRight.Position = Math.Max(250, centerRight.Width - DefaultSidebarWidth);
+                if (hasRight)
+                {
+                    int width = editorHost.Width;
+                    workspace.Panel2 = null;
+                    centerRight.Panel1 = editorHost;
+                    centerRight.Panel2 = right;
+                    workspace.Panel2 = centerRight;
+                    centerRight.Position = Math.Max(250, width - DefaultSidebarWidth);
+                }
+                else
+                {
+                    centerRight.Panel1 = centerRight.Panel2 = null;
+                    workspace.Panel2 = editorHost;
+                }
             }
         }
 
@@ -167,9 +180,16 @@ public sealed partial class MainForm
         {
             var target = new Panel
             {
-                AllowDrop = true, BackgroundColor = Lavender, Padding = new Padding(14, 9),
+                BackgroundColor = Lavender, Padding = new Padding(14, 9),
                 Content = Heading(caption)
             };
+            RegisterDropTarget(target, position);
+            return target;
+        }
+
+        void RegisterDropTarget(Control target, DockPosition position)
+        {
+            target.AllowDrop = true;
             bool Accepts() => dragging != null && (position == DockPosition.Floating ||
                 (dragging.Home == DockPosition.Top ? position == DockPosition.Top : position != DockPosition.Top));
             void UpdateEffect(object? sender, DragEventArgs args) =>
@@ -183,7 +203,6 @@ public sealed partial class MainForm
                 dropLocation = Mouse.Position;
                 args.Effects = DragEffects.Move;
             };
-            return target;
         }
 
         Control Grip(DockItem item, string label)
