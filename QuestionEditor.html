@@ -148,10 +148,39 @@ function wireEditor(id, field, html) {
   wireResize(editor, byId(id + '-grip'));
   const commit = () => send({field, html: editor.innerHTML});
   let range = null;
+  const readouts = new Map();
+  function formattingAt(node) {
+    const style = getComputedStyle(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement);
+    const rgb = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(style.color);
+    return {
+      fontName: style.fontFamily.split(',')[0].trim().replace(/^["']|["']$/g, ''),
+      fontSize: style.fontSize,
+      foreColor: rgb ? '#' + rgb.slice(1).map(value => Number(value).toString(16).padStart(2, '0')).join('') : style.color
+    };
+  }
   function remember() {
     const selection = getSelection();
-    if (selection.rangeCount && editor.contains(selection.anchorNode) && editor.contains(selection.focusNode))
-      range = selection.getRangeAt(0).cloneRange();
+    if (!selection.rangeCount || !editor.contains(selection.anchorNode) || !editor.contains(selection.focusNode)) return;
+    range = selection.getRangeAt(0).cloneRange();
+
+    let values = null;
+    if (!range.collapsed) {
+      const root = range.commonAncestorContainer;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let text = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode(); text; text = walker.nextNode()) {
+        if (!text.data.trim() || !range.intersectsNode(text) ||
+            (text === range.startContainer && range.startOffset === text.length) ||
+            (text === range.endContainer && range.endOffset === 0)) continue;
+        const style = formattingAt(text);
+        if (!values) values = style;
+        else for (const key of Object.keys(values))
+          if (values[key] !== style[key]) values[key] = 'Mixed';
+      }
+    }
+    values ??= formattingAt(selection.focusNode);
+    for (const [key, option] of readouts) {
+      if (option.text !== values[key]) option.text = values[key];
+    }
   }
   function restore() {
     editor.focus();
@@ -162,7 +191,7 @@ function wireEditor(id, field, html) {
     }
   }
   document.addEventListener('selectionchange', remember);
-  editor.addEventListener('input', commit);
+  editor.addEventListener('input', () => { remember(); commit(); });
   wirePaste(editor);
   function run(command, value) {
     restore();
@@ -180,7 +209,9 @@ function wireEditor(id, field, html) {
   function select(label, options, command) {
     const control = document.createElement('select');
     control.setAttribute('aria-label', label);
-    control.append(new Option(label, ''));
+    const readout = new Option(label, '');
+    readouts.set(command, readout);
+    control.append(readout);
     for (const [name, value] of options) control.append(new Option(name, value));
     control.addEventListener('mousedown', remember);
     control.addEventListener('change', () => {
