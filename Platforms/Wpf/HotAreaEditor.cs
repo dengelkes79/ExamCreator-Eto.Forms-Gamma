@@ -49,6 +49,7 @@ namespace CertExamStudio_V2._0
         private readonly TabControl _tabs = new();
         private readonly Canvas _canvas = new() { Background = Brushes.WhiteSmoke };
         private readonly ScrollViewer _scroller = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        private readonly Canvas _solutionCanvas = new() { Background = Brushes.White };
         private readonly ListBox _regions = new() { MinHeight = 150 };
         private readonly TextBlock _status = new() { Margin = new Thickness(6), TextWrapping = TextWrapping.Wrap };
         private readonly CheckBox _multiple = new() { Content = "Allow multiple correct areas", Margin = new Thickness(6) };
@@ -95,8 +96,7 @@ namespace CertExamStudio_V2._0
             _multiple.IsChecked = saved.MultipleTargets;
             _restoringHistory = false;
             Refresh();
-            if (_tabs.Items.Count > 1 && _tabs.Items[1] is TabItem tab && tab.Content is DockPanel root)
-                DrawSolution(root);
+            DrawSolution();
         }
         // v2.6.3.2: Remember one completed graphical drag as one undo action.
         private string? _pendingGeometry;
@@ -190,14 +190,47 @@ namespace CertExamStudio_V2._0
                 _data.Width = w; _data.Height = h; Redraw();
             });
             side.Children.Add(new TextBlock { Text = "Drag-to-draw a region. Select its outline, then drag it or use the eight resize handles. Coordinates are stored relative to the background image.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0,12,0,0) });
-            var solutionRoot = new DockPanel(); solution.Content = solutionRoot;
-            var solutionBar = new WrapPanel { Margin = new Thickness(8) }; DockPanel.SetDock(solutionBar, Dock.Top); solutionRoot.Children.Add(solutionBar);
+            var solutionRoot = new DockPanel();
+            solution.Content = solutionRoot;
+            var solutionControls = new StackPanel();
+            var solutionSidebar = new Border
+            {
+                Width = 270,
+                Padding = new Thickness(12),
+                BorderBrush = SystemColors.ControlDarkBrush,
+                BorderThickness = new Thickness(1, 0, 0, 0),
+                Child = solutionControls
+            };
+            DockPanel.SetDock(solutionSidebar, Dock.Right);
+            solutionRoot.Children.Add(solutionSidebar);
+            solutionRoot.Children.Add(new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = _solutionCanvas
+            });
+            solutionControls.Children.Add(new TextBlock
+            {
+                Text = "Hot areas", FontSize = 17, FontWeight = FontWeights.SemiBold
+            });
+            solutionControls.Children.Add(new TextBlock
+            {
+                Text = "Click a hot area to toggle whether it is correct.",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 8, 0, 6)
+            });
             _multiple.IsChecked = _data.MultipleTargets;
-            _multiple.Checked += (_, _) => { if (_data.MultipleTargets == false) Remember(); _data.MultipleTargets = true; DrawSolution(solutionRoot); };
-            _multiple.Unchecked += (_, _) => { if (_data.MultipleTargets == true) Remember(); _data.MultipleTargets = false; var first = _data.Regions.FirstOrDefault(r => r.IsCorrect); foreach (var r in _data.Regions) r.IsCorrect = ReferenceEquals(r, first); DrawSolution(solutionRoot); };
-            solutionBar.Children.Add(_multiple);
-            Button(solutionBar, "Clear solution", () => { Remember(); foreach (var r in _data.Regions) r.IsCorrect = false; DrawSolution(solutionRoot); });
-            _tabs.SelectionChanged += (_, e) => { if (ReferenceEquals(e.Source, _tabs) && _tabs.SelectedItem == solution) DrawSolution(solutionRoot); };
+            _multiple.Checked += (_, _) => { if (_data.MultipleTargets == false) Remember(); _data.MultipleTargets = true; DrawSolution(); };
+            _multiple.Unchecked += (_, _) => { if (_data.MultipleTargets == true) Remember(); _data.MultipleTargets = false; var first = _data.Regions.FirstOrDefault(r => r.IsCorrect); foreach (var r in _data.Regions) r.IsCorrect = ReferenceEquals(r, first); DrawSolution(); };
+            solutionControls.Children.Add(_multiple);
+            var clearSolution = Button(solutionControls, "Clear solution", () =>
+            {
+                Remember();
+                foreach (var region in _data.Regions) region.IsCorrect = false;
+                DrawSolution();
+            });
+            clearSolution.HorizontalAlignment = HorizontalAlignment.Left;
+            _tabs.SelectionChanged += (_, e) => { if (ReferenceEquals(e.Source, _tabs) && _tabs.SelectedItem == solution) DrawSolution(); };
             _canvas.MouseLeftButtonDown += OnDown; _canvas.MouseMove += OnMove; _canvas.MouseLeftButtonUp += OnUp;
             // v2.6.2.10: Delete acts only on selected regions in Question Design.
             // Never intercept Delete while editing text or when using modified shortcuts.
@@ -432,12 +465,12 @@ namespace CertExamStudio_V2._0
             }
             else Redraw();
         }
-        private void DrawSolution(DockPanel panel)
+        private void DrawSolution()
         {
-            foreach (var item in panel.Children.OfType<ScrollViewer>().ToList()) panel.Children.Remove(item);
-            var scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            panel.Children.Add(scroll); var canvas = new Canvas { Width = _data.Width, Height = _data.Height, Background = Brushes.White };
-            scroll.Content = canvas;
+            var canvas = _solutionCanvas;
+            canvas.Children.Clear();
+            canvas.Width = _data.Width;
+            canvas.Height = _data.Height;
             if (_data.Background.Length > 0) canvas.Children.Add(new Image { Source=HotAreaBitmap.Decode(_data.Background), Width=_data.Width, Height=_data.Height, Stretch=Stretch.Fill, IsHitTestVisible=false });
             foreach (var r in _data.Regions)
             {
@@ -452,7 +485,7 @@ namespace CertExamStudio_V2._0
                     if (!_data.MultipleTargets)
                         foreach (var other in _data.Regions) other.IsCorrect = false;
                     r.IsCorrect = !wasSelected;
-                    DrawSolution(panel);
+                    DrawSolution();
                     e.Handled = true;
                 };
             }
