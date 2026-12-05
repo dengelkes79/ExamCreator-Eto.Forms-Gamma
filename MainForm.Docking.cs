@@ -67,6 +67,8 @@ public sealed partial class MainForm
         DockItem? dragging = null;
         DockPosition? dropPosition = null;
         PointF dropLocation = default;
+        var dragOffset = new PointF(12, 12);
+        Bitmap? dragPreview = null;
         var targets = new Panel { Visible = false };
         var top = DockTarget("Dock at top", DockPosition.Top);
         var leftEdge = DockTarget("Dock left", DockPosition.Left);
@@ -200,7 +202,8 @@ public sealed partial class MainForm
             {
                 if (!Accepts()) return;
                 dropPosition = position;
-                dropLocation = Mouse.Position;
+                var pointer = Mouse.Position;
+                dropLocation = new PointF(pointer.X - dragOffset.X, pointer.Y - dragOffset.Y);
                 args.Effects = DragEffects.Move;
             };
         }
@@ -228,19 +231,23 @@ public sealed partial class MainForm
                 targets.Visible = true;
                 var data = new DataObject();
                 data.SetString(item.Title, DockDragFormat);
-                grip.DoDragDrop(data, DragEffects.Move);
+                dragPreview = CreateDockPreview(item);
+                grip.DoDragDrop(data, DragEffects.Move, dragPreview, dragOffset);
             };
             grip.DragEnd += (_, _) =>
             {
                 var destination = dropPosition;
                 var location = dropLocation;
+                var completedPreview = dragPreview;
+                dragPreview = null;
                 dragging = null;
                 targets.Visible = false;
-                if (destination is { } position)
-                    Application.Instance.AsyncInvoke(() =>
-                    {
-                        if (!closingWorkspace) Place(item, position, location);
-                    });
+                Application.Instance.AsyncInvoke(() =>
+                {
+                    completedPreview?.Dispose();
+                    if (!closingWorkspace && destination is { } position)
+                        Place(item, position, location);
+                });
             };
             return grip;
         }
@@ -300,6 +307,19 @@ public sealed partial class MainForm
                 })
             }
         };
+    }
+
+    private static Bitmap CreateDockPreview(DockItem item)
+    {
+        bool isBar = item.Home == DockPosition.Top;
+        var size = isBar ? new Size(260, 38) : new Size(210, 132);
+        var image = new Bitmap(size, PixelFormat.Format32bppRgba);
+        using var graphics = new Graphics(image);
+        graphics.Clear(Color.FromArgb(250, 248, 253, 235));
+        graphics.FillRectangle(Lavender, 1, 1, size.Width - 2, isBar ? size.Height - 2 : 30);
+        graphics.DrawRectangle(Purple, 0.5f, 0.5f, size.Width - 1, size.Height - 1);
+        graphics.DrawText(SystemFonts.Bold(), Purple, 24, isBar ? 10 : 7, item.Title);
+        return image;
     }
 
     private static Splitter CreateSidebar() => new()
