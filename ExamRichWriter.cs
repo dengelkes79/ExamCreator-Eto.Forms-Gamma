@@ -304,7 +304,7 @@ internal sealed class ExamRichWriter
 
     private static string? WebUri(HtmlNode node) =>
         Uri.TryCreate(WebUtility.HtmlDecode(node.GetAttributeValue("href", "")), UriKind.Absolute, out var uri) &&
-            (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) ? uri.AbsoluteUri : null;
+            (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeMailto) ? uri.AbsoluteUri : null;
 
     private static XElement Relationship(string type, string target, int id) =>
         new(Relationships + "Relationship", new XAttribute("Id", "R" + id),

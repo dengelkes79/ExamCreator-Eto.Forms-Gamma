@@ -19,6 +19,10 @@ button{cursor:pointer}button:disabled{opacity:.5}
 table{border-collapse:collapse}td,th{border:1px solid #a39bb2;padding:4px 6px}img{max-width:100%}
 .choice{display:grid;grid-template-columns:20px 25px minmax(0,1fr);gap:5px;align-items:center;margin:0 0 5px}
 .rich-choice{border:1px solid #e2ddeb;padding:5px;overflow:auto}
+dialog#link-dialog{width:min(420px,85vw);border:1px solid #b7afc6;border-radius:8px;color:inherit;padding:16px}
+#link-dialog::backdrop{background:#24203755}
+#link-dialog form,#link-dialog label{display:grid;gap:6px}
+#link-dialog form{gap:10px}#link-dialog .link-actions{display:flex;justify-content:flex-end;gap:6px}
 </style>
 </head>
 <body>
@@ -32,6 +36,18 @@ table{border-collapse:collapse}td,th{border:1px solid #a39bb2;padding:4px 6px}im
 <div id="explanation" class="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="explanation-label"></div>
 <div id="explanation-grip" class="editor-grip" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="explanation" aria-label="Resize explanation editor" aria-valuemin="90" aria-valuemax="1600" aria-valuenow="155" title="Drag vertically or use the arrow keys to resize"></div></section>
 </main>
+<dialog id="link-dialog" aria-labelledby="link-heading">
+  <form method="dialog">
+    <h2 id="link-heading">Insert / Edit Hyperlink</h2>
+    <label>Text <input id="link-text" type="text"></label>
+    <label>Address <input id="link-address" type="text" required></label>
+    <div class="link-actions">
+      <button id="link-clear" type="button">Clear Link</button>
+      <button value="ok">OK</button>
+      <button value="cancel" formnovalidate>Cancel</button>
+    </div>
+  </form>
+</dialog>
 <script nonce="exam-editor">
 const initial = /*EXAM_DATA*/ null;
 const byId = id => document.getElementById(id);
@@ -41,6 +57,13 @@ const colorPalette = [
 ];
 const colorNames = new Map(colorPalette.map(([name, color]) => [color, name]));
 const points = pixels => Number((pixels * .75).toFixed(2)) + ' pt';
+function supportedLink(value) {
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:', 'mailto:'].includes(url.protocol)
+      && (url.protocol !== 'mailto:' || url.pathname.length > 0) ? url.href : null;
+  } catch { return null; }
+}
 function send(value) {
   const message = JSON.stringify(value);
   if (window.chrome?.webview) window.chrome.webview.postMessage(message);
@@ -96,7 +119,7 @@ function pasteFragment(html) {
         if (child.hasAttribute(key)) safe.setAttribute(key, child.getAttribute(key));
       }
       const href = child.getAttribute('href') || '';
-      if (tag === 'a' && /^https?:\/\//i.test(href)) safe.setAttribute('href', href);
+      if (tag === 'a' && supportedLink(href)) safe.setAttribute('href', href);
       const src = child.getAttribute('src') || '';
       if (tag === 'img' && /^data:image\/(png|jpeg|gif|bmp);base64,[a-z0-9+/=]+$/i.test(src)) safe.setAttribute('src', src);
       append(child, safe, depth + 1);
@@ -243,9 +266,62 @@ function wireEditor(id, field, html) {
     ['1.','Numbered list','insertOrderedList'],['L','Align left','justifyLeft'],['C','Align center','justifyCenter'],
     ['R','Align right','justifyRight'],['J','Justify','justifyFull']
   ]) button(label,title,() => run(command));
-  button('Link','Insert an HTTP or HTTPS hyperlink', () => {
-    const url = window.prompt('Link URL', 'https://');
-    if (url && /^https?:\/\/\S+$/i.test(url)) run('createLink', url);
+  button('Link','Insert, edit, or clear a hyperlink', () => {
+    restore();
+    remember();
+    if (!range) return;
+    const target = range.cloneRange();
+    const closestLink = node => (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).closest('a');
+    const startLink = closestLink(target.startContainer);
+    const endLink = closestLink(target.endContainer);
+    const existing = startLink && startLink === endLink && editor.contains(startLink) ? startLink : null;
+    const dialog = byId('link-dialog');
+    const label = byId('link-text');
+    const address = byId('link-address');
+    const originalText = existing?.textContent ?? target.toString();
+    label.value = originalText;
+    address.value = existing?.getAttribute('href') ?? 'https://';
+    byId('link-clear').disabled = !existing;
+    byId('link-clear').onclick = () => dialog.close('clear');
+    address.setCustomValidity('');
+    address.oninput = () => address.setCustomValidity('');
+    dialog.querySelector('form').onsubmit = event => {
+      if (event.submitter?.value !== 'ok' || supportedLink(address.value.trim())) return;
+      event.preventDefault();
+      address.setCustomValidity('Enter a valid http, https, or mailto address.');
+      address.reportValidity();
+    };
+    dialog.returnValue = 'cancel';
+    dialog.onclose = () => {
+      const result = dialog.returnValue;
+      if (result !== 'ok' && result !== 'clear') {
+        range = target;
+        restore();
+        return;
+      }
+      const wrapper = document.createElement('div');
+      if (existing) target.selectNode(existing);
+      if (result === 'clear') {
+        for (const child of existing.childNodes) wrapper.append(child.cloneNode(true));
+      } else {
+        const href = supportedLink(address.value.trim());
+        if (!href) return;
+        const link = document.createElement('a');
+        link.href = href;
+        if (label.value && label.value === originalText) {
+          if (existing)
+            for (const child of existing.childNodes) link.append(child.cloneNode(true));
+          else link.append(target.cloneContents());
+          for (const nested of link.querySelectorAll('a')) nested.replaceWith(...nested.childNodes);
+        } else link.textContent = label.value || href;
+        wrapper.append(link);
+      }
+      range = target;
+      run('insertHTML', wrapper.innerHTML);
+    };
+    dialog.showModal();
+    address.focus();
+    address.select();
   });
 }
 wireEditor('stem', 'Stem', initial.stem);

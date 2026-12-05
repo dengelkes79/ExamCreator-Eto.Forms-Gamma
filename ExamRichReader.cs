@@ -85,7 +85,7 @@ internal static class ExamRichReader
             var css = Styles(element);
             if (css.Length > 0) Attribute(output, "style", css);
             if (name == "Hyperlink" && Uri.TryCreate(Value(element, "NavigateUri"), UriKind.Absolute, out var href) &&
-                (href.Scheme == Uri.UriSchemeHttp || href.Scheme == Uri.UriSchemeHttps))
+                (href.Scheme == Uri.UriSchemeHttp || href.Scheme == Uri.UriSchemeHttps || href.Scheme == Uri.UriSchemeMailto))
                 Attribute(output, "href", href.AbsoluteUri);
             if (name == "TableCell")
             {
