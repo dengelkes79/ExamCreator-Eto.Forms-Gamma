@@ -243,22 +243,6 @@ function wireEditor(id, field, html) {
     ['1.','Numbered list','insertOrderedList'],['L','Align left','justifyLeft'],['C','Align center','justifyCenter'],
     ['R','Align right','justifyRight'],['J','Justify','justifyFull']
   ]) button(label,title,() => run(command));
-  button('Paste Table','Paste an editable table', async () => {
-    restore();
-    try {
-      if (navigator.clipboard?.read) {
-        for (const entry of await navigator.clipboard.read()) {
-          if (!entry.types.includes('text/html')) continue;
-          const fragment = pasteFragment(await (await entry.getType('text/html')).text());
-          if (!fragment.querySelector('table')) break;
-          run('insertHTML', fragment.innerHTML);
-          return;
-        }
-      }
-    } catch { }
-    restore();
-    window.alert('Copy a table, then press Ctrl+V in this editor to paste it.');
-  });
   button('Link','Insert an HTTP or HTTPS hyperlink', () => {
     const url = window.prompt('Link URL', 'https://');
     if (url && /^https?:\/\/\S+$/i.test(url)) run('createLink', url);
