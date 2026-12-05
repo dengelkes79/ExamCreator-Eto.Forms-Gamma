@@ -62,7 +62,11 @@ public sealed partial class MainForm : Form
         open.Executed += (_, _) => OpenExam();
         closeExam.Executed += (_, _) => { if (CanDiscardChanges()) ClearExam(); };
         ConfigureFileCommands();
-        Closed += (_, _) => ReleaseQuestionBrowser();
+        Closed += (_, _) =>
+        {
+            ReleaseQuestionBrowser();
+            ReleaseStudentPreview();
+        };
         Closing += (_, eventArgs) =>
         {
             if (!CanDiscardChanges())
@@ -370,8 +374,7 @@ public sealed partial class MainForm : Form
         UpdateExplorerCommands();
         preview.Enabled = node?.Kind == "Question";
         deleteCase.Enabled = node is { Kind: "Case Study", Data: not null };
-        previewLoaded = false;
-        candidateView.Content = null;
+        ReleaseStudentPreview();
         tabs.SelectedIndex = 0;
         if (exam is not { } open)
         {
@@ -430,8 +433,7 @@ public sealed partial class MainForm : Form
         if (tabs.SelectedIndex != 1 || previewLoaded) return;
         previewLoaded = true;
         candidateView.Content = selected is { Kind: "Question", Data: { } question }
-            ? WithQuestionExhibits(question, CreateCandidate(question) ?? CreateChoicePreview(question) ??
-                Details(("Student Preview", "Interactive preview is available for choice questions and Select and Place.")))
+            ? WithQuestionExhibits(question, CreateCandidate(question) ?? CreateStudentQuestionPreview(question))
             : Details(("Student Preview", "Select a question in Exam Explorer."));
     }
 }

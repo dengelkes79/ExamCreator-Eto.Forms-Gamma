@@ -47,8 +47,7 @@ public sealed partial class MainForm
     private void ApplyPlacement(JsonObject question, JsonObject placement)
     {
         if (exam?.UpdatePlacement(question, placement) != true) return;
-        previewLoaded = false;
-        candidateView.Content = null;
+        InvalidateQuestionPreview();
         RefreshExamTitle();
         status.Text = "PBQ changes applied. Use File > Save Exam Copy to keep them.";
     }

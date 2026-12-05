@@ -326,7 +326,12 @@ function wireEditor(id, field, html) {
 }
 wireEditor('stem', 'Stem', initial.stem);
 wireEditor('explanation', 'Explanation', initial.explanation);
-document.addEventListener('click', e => { if (e.target.closest('a')) e.preventDefault(); });
+document.addEventListener('click', event => {
+  const link = event.target.closest('a[href]');
+  if (!link) return;
+  event.preventDefault();
+  if (event.ctrlKey || event.metaKey) send({openLink:link.href});
+});
 byId('answer-section').hidden = !initial.showChoices;
 const rows = initial.choices;
 const correct = new Set(initial.correct);

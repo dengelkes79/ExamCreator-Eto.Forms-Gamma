@@ -213,8 +213,7 @@ public sealed partial class MainForm
 
     private void InvalidateQuestionPreview()
     {
-        previewLoaded = false;
-        candidateView.Content = null;
+        ReleaseStudentPreview();
         LoadPreview();
     }
 

@@ -161,48 +161,4 @@ public sealed partial class MainForm
         dialog.ShowModal(explorer.ParentWindow ?? this);
     }
 
-    private Control? CreateChoicePreview(JsonObject question)
-    {
-        string type = ExamDocument.AnswerType(question);
-        if (type is not ("Single select" or "Multiple select") ||
-            question["Choices"] is not JsonArray choices || choices.Count == 0) return null;
-        bool multiple = type == "Multiple select";
-        var key = (question["Correct"] as JsonArray)?.Select(value => (int?)value).ToHashSet() ?? [];
-        var result = new Label { Wrap = WrapMode.Word };
-        var explanation = new Label { Wrap = WrapMode.Word, Visible = false };
-        var options = new List<CheckBox>();
-        var body = new StackLayout { Padding = 16, Spacing = 8, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        body.Items.Add(Heading("Student Preview"));
-        body.Items.Add(new Label { Text = ExamDocument.Value(question, "Stem"), Wrap = WrapMode.Word });
-        body.Items.Add(new Label { Text = multiple ? "Select all that apply." : "Select one answer." });
-        var order = Enumerable.Range(0, choices.Count).ToArray();
-        if (question["Shuffle"] == null || ExamDocument.Flag(question, "Shuffle")) Random.Shared.Shuffle(order);
-        for (int i = 0; i < order.Length; i++)
-        {
-            var option = new CheckBox { Text = $"{(char)('A' + i)}. {(string?)choices[order[i]]}" };
-            options.Add(option);
-            body.Items.Add(option);
-            option.CheckedChanged += (_, _) =>
-            {
-                if (option.Checked == true && !multiple)
-                    foreach (var other in options.Where(other => other != option)) other.Checked = false;
-            };
-        }
-
-        var reveal = new Button { Text = "Show Answer" };
-        reveal.Click += (_, _) =>
-        {
-            bool show = !explanation.Visible;
-            explanation.Visible = show;
-            result.Text = show
-                ? "Correct answer: " + string.Join(", ", Enumerable.Range(0, order.Length).Where(index => key.Contains(order[index])).Select(index => (char)('A' + index)))
-                : "";
-            explanation.Text = show ? ExamDocument.Value(question, "Explanation") : "";
-            reveal.Text = show ? "Hide Answer" : "Show Answer";
-        };
-        body.Items.Add(reveal);
-        body.Items.Add(result);
-        body.Items.Add(explanation);
-        return new Scrollable { Content = body };
-    }
 }

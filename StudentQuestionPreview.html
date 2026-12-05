@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-student-preview'; base-uri 'none'; form-action 'none'">
+<style>
+body{font:16px system-ui,sans-serif;color:#17213b;background:white;margin:0;overflow-wrap:anywhere}
+header{padding:16px 24px;background:#2f266e;color:white}header strong{font-size:26px}
+main{padding:20px 24px}h1{font-size:24px;margin:0 0 12px}p{margin:.45em 0}
+table{border-collapse:collapse;max-width:100%}td,th{border:1px solid #a9b0c0;padding:4px 7px}img{max-width:100%;height:auto}
+fieldset{border:0;padding:8px 0;margin:14px 0}legend{font-weight:600}
+.choice{display:flex;gap:9px;align-items:flex-start;padding:6px 8px;margin:2px 0}
+.choice input{margin:5px 0 0}.choice-content p,.choice-content section{display:inline;margin:0}
+.choice.correct{color:#176339;background:#eef8f0}.choice.incorrect{color:#9a2c29;background:#fff0ee}
+.actions{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
+button{font:inherit;border:1px solid #322673;border-radius:6px;background:#30206e;color:white;padding:7px 12px;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2px}
+#feedback{margin-top:16px;padding:13px;border:1px solid #e3d9ad;background:#fff9e1}h2{margin:0 0 8px;font-size:20px}
+</style>
+</head>
+<body>
+<header><strong>CertExam Studio</strong><br>Student Edition</header>
+<main>
+<h1>Question</h1>
+<div id="prompt"></div>
+<fieldset id="answers"><legend id="instructions">Select an answer</legend><div id="choices"></div></fieldset>
+<p id="empty-choices" hidden>No answer choices have been entered.</p>
+<div class="actions">
+  <label id="review"><input type="checkbox"> Flag for review</label>
+  <button type="button" id="show-answer">Show Answer</button>
+</div>
+<section id="feedback" hidden tabindex="-1">
+  <h2>Answer and explanation</h2>
+  <p id="response-summary"><strong>Your answer</strong> <span id="response"></span></p>
+  <p id="answer-summary"><strong>Correct answer</strong> <span id="key"></span></p>
+  <div id="explanation"></div>
+</section>
+</main>
+<script nonce="student-preview">
+const data = /*PREVIEW_DATA*/ null;
+const byId = id => document.getElementById(id);
+byId('prompt').innerHTML = data.stem;
+byId('explanation').innerHTML = data.explanation;
+byId('instructions').textContent = data.multiple ? 'Select all that apply' : 'Select one answer';
+byId('answers').hidden = !data.choices.length;
+byId('empty-choices').hidden = !data.choiceQuestion || Boolean(data.choices.length);
+byId('response-summary').hidden = byId('answer-summary').hidden = !data.choices.length;
+if (!data.choices.length) byId('show-answer').textContent = 'Show Explanation';
+const correct = new Set(data.correct);
+const choices = data.choices.map((answer, index) => {
+  const row = document.createElement('label');
+  row.className = 'choice';
+  const input = document.createElement('input');
+  input.type = data.multiple ? 'checkbox' : 'radio';
+  input.name = 'response';
+  const content = document.createElement('div');
+  content.className = 'choice-content';
+  const letter = String.fromCharCode(65 + index);
+  const label = document.createElement('b');
+  label.textContent = letter + '. ';
+  content.append(label);
+  const rich = document.createElement('span');
+  rich.innerHTML = answer.html;
+  content.append(rich);
+  row.append(input, content);
+  byId('choices').append(row);
+  return {row, input, letter, correct:correct.has(answer.index)};
+});
+byId('show-answer').addEventListener('click', () => {
+  byId('response').textContent = choices.filter(choice => choice.input.checked).map(choice => choice.letter).join(', ') || 'Unanswered';
+  byId('key').textContent = choices.filter(choice => choice.correct).map(choice => choice.letter).join(', ') || 'No correct answer set';
+  for (const choice of choices) {
+    choice.input.disabled = true;
+    choice.row.classList.toggle('correct', choice.correct);
+    choice.row.classList.toggle('incorrect', choice.input.checked && !choice.correct);
+  }
+  byId('show-answer').hidden = true;
+  byId('feedback').hidden = false;
+  byId('feedback').focus();
+});
+document.addEventListener('click', event => {
+  const link = event.target.closest('a[href]');
+  if (!link) return;
+  event.preventDefault();
+  const message = JSON.stringify({openLink:link.href});
+  if (window.chrome?.webview) window.chrome.webview.postMessage(message);
+  else window.eto?.postMessage(message);
+});
+</script>
+</body>
+</html>

@@ -53,7 +53,7 @@ public sealed partial class MainForm
             }
             try
             {
-                if (JsonNode.Parse(payload) is not JsonObject edit) return;
+                if (JsonNode.Parse(payload) is not JsonObject edit || TryOpenQuestionLink(edit)) return;
                 if (edit["field"]?.GetValue<string>() is ("Stem" or "Explanation") && edit["html"] is JsonValue html)
                     current.UpdateQuestionRichText(question, edit["field"]!.GetValue<string>(), html.GetValue<string>());
                 else if (showChoices && edit["choiceIndex"] is JsonValue index && edit["html"] is JsonValue choiceHtml)
@@ -61,10 +61,8 @@ public sealed partial class MainForm
                 else if (showChoices && edit["choices"] is JsonArray answers && edit["correct"] is JsonArray correct)
                     current.UpdateQuestionChoiceRows(question, answers, correct, ExamDocument.Flag(question, "MultipleSelect"));
                 else return;
-                previewLoaded = false;
-                candidateView.Content = null;
                 RefreshExamTitle();
-                LoadPreview();
+                InvalidateQuestionPreview();
             }
             catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException or ArgumentException)
             {
