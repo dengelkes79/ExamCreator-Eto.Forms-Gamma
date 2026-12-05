@@ -40,6 +40,7 @@ public sealed partial class MainForm
         var redoButton = new Button { Text = "Redo" };
         var edit = new Button { Text = "Edit Step" };
         var remove = new Button { Text = "Remove" };
+        var scramble = new Button { Text = "Scramble Starting Order" };
         var applyEdit = new Button { Text = "Apply Edit", Enabled = false };
         string? editingId = null;
 
@@ -64,6 +65,7 @@ public sealed partial class MainForm
             solutionList.DataStore = solution.Select(id => steps.First(step => step.Id == id).Text).ToArray();
             designList.SelectedIndex = steps.Count == 0 ? -1 : Math.Clamp(designRow, 0, steps.Count - 1);
             solutionList.SelectedIndex = solution.Count == 0 ? -1 : Math.Clamp(solutionRow, 0, solution.Count - 1);
+            scramble.Enabled = steps.Count >= 2;
             UpdateHistory();
         }
 
@@ -96,17 +98,69 @@ public sealed partial class MainForm
 
         undoButton.Click += (_, _) => Restore(undo, redo);
         redoButton.Click += (_, _) => Restore(redo, undo);
-        var add = ActionButton("Add Step", () =>
+        void AppendSteps(IEnumerable<string> lines)
         {
-            string text = stepText.Text.Trim();
-            if (text.Length == 0) return;
+            var added = lines.Select(line => line.Trim()).Where(line => line.Length > 0)
+                .Select(line => new SequenceStep(Guid.NewGuid().ToString("N"), line)).ToArray();
+            if (added.Length == 0) return;
             Remember();
-            var step = new SequenceStep(Guid.NewGuid().ToString("N"), text);
-            steps.Add(step);
-            solution.Add(step.Id);
-            ClearEditor();
+            steps.AddRange(added);
+            solution.AddRange(added.Select(step => step.Id));
             Refresh(steps.Count - 1, solutionList.SelectedIndex);
+        }
+
+        void AddStep()
+        {
+            if (string.IsNullOrWhiteSpace(stepText.Text)) return;
+            AppendSteps([stepText.Text]);
+            ClearEditor();
+            stepText.Focus();
+        }
+
+        var add = ActionButton("Add Step", AddStep);
+        var import = ActionButton("Import Steps...", () =>
+        {
+            using var prompt = new Dialog
+            {
+                Title = "Import Steps",
+                ClientSize = new Size(460, 300)
+            };
+            var input = new TextArea { Wrap = false };
+            var accept = ActionButton("Add Steps", () =>
+            {
+                AppendSteps(input.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
+                prompt.Close();
+            });
+            accept.Enabled = false;
+            input.TextChanged += (_, _) => accept.Enabled = !string.IsNullOrWhiteSpace(input.Text);
+            var cancelImport = ActionButton("Cancel", prompt.Close);
+            prompt.AbortButton = cancelImport;
+            prompt.Content = new TableLayout
+            {
+                Padding = 12, Spacing = new Size(0, 8),
+                Rows =
+                {
+                    new TableRow(new Label { Text = "Paste one step per line. Steps are added in the order entered.", Wrap = WrapMode.Word }),
+                    new TableRow(new TableCell(input, true)) { ScaleHeight = true },
+                    new TableRow(ButtonRow(accept, cancelImport))
+                }
+            };
+            prompt.Shown += (_, _) => input.Focus();
+            prompt.ShowModal(dialog);
         });
+        scramble.Click += (_, _) =>
+        {
+            if (steps.Count < 2) return;
+            var shuffled = steps.ToArray();
+            Random.Shared.Shuffle(shuffled);
+            if (shuffled.Select(step => step.Id).SequenceEqual(solution))
+                (shuffled[0], shuffled[1]) = (shuffled[1], shuffled[0]);
+            if (shuffled.SequenceEqual(steps)) return;
+            string? selectedId = steps.ElementAtOrDefault(designList.SelectedIndex)?.Id;
+            Remember();
+            steps = shuffled.ToList();
+            Refresh(steps.FindIndex(step => step.Id == selectedId), solutionList.SelectedIndex);
+        };
         edit.Click += (_, _) =>
         {
             if (designList.SelectedIndex < 0) return;
@@ -117,7 +171,7 @@ public sealed partial class MainForm
             stepText.Focus();
             stepText.SelectAll();
         };
-        applyEdit.Click += (_, _) =>
+        void ApplyEdit()
         {
             int index = steps.FindIndex(step => step.Id == editingId);
             string text = stepText.Text.Trim();
@@ -129,6 +183,15 @@ public sealed partial class MainForm
             }
             ClearEditor();
             Refresh(index, solutionList.SelectedIndex);
+        }
+
+        applyEdit.Click += (_, _) => ApplyEdit();
+        stepText.KeyDown += (_, args) =>
+        {
+            if (args.Key != Keys.Enter || args.Modifiers != Keys.None) return;
+            args.Handled = true;
+            if (editingId is null) AddStep();
+            else ApplyEdit();
         };
         remove.Click += (_, _) =>
         {
@@ -152,6 +215,7 @@ public sealed partial class MainForm
                 {
                     new TableRow(new Label { Text = "Add the steps and arrange them in the order students will see first.", Wrap = WrapMode.Word }),
                     new TableRow(new TableLayout { Spacing = new Size(6, 0), Rows = { new TableRow(new TableCell(stepText, true), add, applyEdit) } }),
+                    new TableRow(SequenceActions(import, scramble)),
                     new TableRow(new TableCell(designList, true)) { ScaleHeight = true },
                     new TableRow(SequenceActions(edit, remove,
                         ActionButton("Move Up", () => Move(steps, designList, -1)),
