@@ -168,8 +168,10 @@ public sealed partial class MainForm : Form
     private static Control CreateWelcome(Command create)
     {
         var button = ToolbarButton("+ Create Standard Exam", create);
+#if ETO_WPF
         button.BackgroundColor = Color.FromRgb(0x408e85);
         button.TextColor = Colors.White;
+#endif
         var center = new StackLayout
         {
             Spacing = 14, HorizontalContentAlignment = HorizontalAlignment.Center,
