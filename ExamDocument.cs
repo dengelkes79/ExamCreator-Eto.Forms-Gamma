@@ -119,40 +119,6 @@ internal sealed partial class ExamDocument
         ["ObjectiveIds"] = new JsonArray(), ["Exhibits"] = new JsonArray(), ["Shuffle"] = true, ["Complexity"] = 5
     };
 
-    internal void EditChoiceQuestion(JsonObject question, string stem, string explanation,
-        bool multiple, string[] choices, int[] correct)
-    {
-        if (!CanEditChoice(question) || !Questions.Contains(question))
-            throw new InvalidDataException("This question is not available in the plain-text choice editor.");
-        var edited = question.DeepClone().AsObject();
-        WriteChoices(edited, stem, explanation, multiple, choices, correct);
-        if (JsonNode.DeepEquals(question, edited)) return;
-        foreach (string key in new[] { "Stem", "Explanation", "MultipleSelect", "Choices", "Correct" })
-            question[key] = edited[key]?.DeepClone();
-        IsDirty = true;
-    }
-
-    internal static bool CanEditChoice(JsonObject question) =>
-        (AnswerType(question) is "Single select" or "Multiple select") && question["Choices"] is JsonArray &&
-        string.IsNullOrEmpty(Value(question, "StemRich")) && string.IsNullOrEmpty(Value(question, "ExplanationRich")) &&
-        (question["ChoiceRich"] is not JsonArray rich || rich.All(item => string.IsNullOrEmpty((string?)item)));
-
-    private static void WriteChoices(JsonObject question, string stem, string explanation, bool multiple,
-        string[] choices, int[] correct)
-    {
-        if (string.IsNullOrWhiteSpace(stem)) throw new InvalidDataException("Enter the question prompt.");
-        if (choices.Length is < 2 or > 26 || choices.Any(string.IsNullOrWhiteSpace))
-            throw new InvalidDataException("Enter between 2 and 26 answer choices.");
-        if (correct.Length == 0 || (!multiple && correct.Length != 1) ||
-            correct.Distinct().Count() != correct.Length || correct.Any(i => i < 0 || i >= choices.Length))
-            throw new InvalidDataException(multiple ? "Mark at least one correct answer." : "Mark exactly one correct answer.");
-        question["Stem"] = stem;
-        question["Explanation"] = explanation;
-        question["MultipleSelect"] = multiple;
-        question["Choices"] = System.Text.Json.JsonSerializer.SerializeToNode(choices);
-        question["Correct"] = System.Text.Json.JsonSerializer.SerializeToNode(correct);
-    }
-
     internal static ExamDocument Open(string path)
     {
         using var database = Connect(path, SqliteOpenMode.ReadOnly);

@@ -88,14 +88,6 @@ public sealed partial class MainForm
         };
     }
 
-    private Button? CreateChoiceEditButton(JsonObject question)
-    {
-        if (!ExamDocument.CanEditChoice(question)) return null;
-        var edit = new Button { Text = "Edit Question..." };
-        edit.Click += (_, _) => EditChoice(question);
-        return edit;
-    }
-
     private void AddCaseStudy()
     {
         if (exam is not { } current) return;
@@ -169,97 +161,6 @@ public sealed partial class MainForm
         dialog.ShowModal(explorer.ParentWindow ?? this);
     }
 
-    private void EditChoice(JsonObject question)
-    {
-        if (exam is not { } current) return;
-        using var dialog = new Dialog { Title = "Edit Question",
-            ClientSize = new Size(660, 620), MinimumSize = new Size(480, 450) };
-        var answerType = new DropDown { DataStore = new[] { "Single select", "Multiple select" },
-            SelectedIndex = ExamDocument.Flag(question, "MultipleSelect") ? 1 : 0 };
-        var stem = new TextArea { Height = 105, Text = ExamDocument.Value(question, "Stem") };
-        var explanation = new TextArea { Height = 90, Text = ExamDocument.Value(question, "Explanation") };
-        var existing = (question["Choices"] as JsonArray)?.Select(value => (string?)value ?? "").ToArray() ?? [];
-        var key = (question["Correct"] as JsonArray)?.Select(value => (int?)value).ToHashSet() ?? [];
-        var rows = new List<(TextBox Text, CheckBox Correct, Label Letter)>();
-        var choices = new StackLayout { Spacing = 5, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        var add = new Button { Text = "Add Choice" };
-
-        void RefreshLetters()
-        {
-            for (int i = 0; i < rows.Count; i++)
-            {
-                string letter = ((char)('A' + i)).ToString();
-                rows[i].Letter.Text = letter + ".";
-                rows[i].Text.ToolTip = "Choice " + letter;
-                rows[i].Correct.ToolTip = "Choice " + letter + " is correct";
-            }
-            add.Enabled = rows.Count < 26;
-        }
-
-        void AddRow(string value = "", bool isCorrect = false)
-        {
-            var letter = new Label { Width = 24 };
-            var text = new TextBox { Text = value };
-            var correct = new CheckBox { Text = "Correct", Checked = isCorrect };
-            var remove = new Button { Text = "Remove" };
-            var entry = (Text: text, Correct: correct, Letter: letter);
-            var row = new TableLayout { Spacing = new Size(8, 0),
-                Rows = { new TableRow(letter, new TableCell(text, true), correct, remove) } };
-            rows.Add(entry);
-            choices.Items.Add(row);
-            correct.CheckedChanged += (_, _) =>
-            {
-                if (answerType.SelectedIndex != 0 || correct.Checked != true) return;
-                foreach (var other in rows.Where(other => other.Correct != correct))
-                    other.Correct.Checked = false;
-            };
-            remove.Click += (_, _) => { rows.Remove(entry); choices.Items.Remove(row); RefreshLetters(); };
-            RefreshLetters();
-        }
-
-        int count = existing.Length == 0 ? 4 : Math.Max(existing.Length, 2);
-        for (int i = 0; i < count; i++) AddRow(i < existing.Length ? existing[i] : "", key.Contains(i));
-        add.Click += (_, _) => AddRow();
-
-        var content = new StackLayout { Padding = 12, Spacing = 7, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        content.Items.Add(Heading("Answer type")); content.Items.Add(answerType);
-        content.Items.Add(Heading("Question")); content.Items.Add(stem);
-        content.Items.Add(Heading("Answer choices")); content.Items.Add(choices); content.Items.Add(add);
-        content.Items.Add(Heading("Explanation")); content.Items.Add(explanation);
-        var apply = new Button { Text = "Apply Changes" };
-        var cancel = new Button { Text = "Cancel" };
-        dialog.Content = new TableLayout
-        {
-            Padding = 8,
-            Rows =
-            {
-                new TableRow(new TableCell(new Scrollable { Content = content }, true)) { ScaleHeight = true },
-                new TableRow(new TableCell(null, true), apply, cancel)
-            }
-        };
-        dialog.AbortButton = cancel;
-        cancel.Click += (_, _) => dialog.Close();
-        apply.Click += (_, _) =>
-        {
-            try
-            {
-                var answers = new List<string>();
-                var correct = new List<int>();
-                foreach (var row in rows)
-                {
-                    if (string.IsNullOrWhiteSpace(row.Text.Text) && row.Correct.Checked != true) continue;
-                    if (row.Correct.Checked == true) correct.Add(answers.Count);
-                    answers.Add(row.Text.Text);
-                }
-                bool multiple = answerType.SelectedIndex == 1;
-                current.EditChoiceQuestion(question, stem.Text, explanation.Text, multiple, answers.ToArray(), correct.ToArray());
-                dialog.Close();
-                ShowExam(current, question);
-            }
-            catch (Exception error) { MessageBox.Show(dialog, error.Message, "Could not apply question"); }
-        };
-        dialog.ShowModal(this);
-    }
     private Control? CreateChoicePreview(JsonObject question)
     {
         string type = ExamDocument.AnswerType(question);

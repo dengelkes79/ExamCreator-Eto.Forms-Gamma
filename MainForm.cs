@@ -62,6 +62,7 @@ public sealed partial class MainForm : Form
         open.Executed += (_, _) => OpenExam();
         closeExam.Executed += (_, _) => { if (CanDiscardChanges()) ClearExam(); };
         saveCopy.Executed += (_, _) => SaveExamCopy();
+        Closed += (_, _) => ReleaseQuestionBrowser();
         Closing += (_, eventArgs) =>
         {
             if (!CanDiscardChanges())
@@ -356,7 +357,7 @@ public sealed partial class MainForm : Form
         var active = focus == null ? root : root.Children.OfType<ExamNode>()
             .SelectMany(branch => branch.Children.OfType<ExamNode>().Prepend(branch)).FirstOrDefault(node => node.Data == focus) ?? root;
         explorer.SelectedItem = active;
-        ShowSelection(active);
+        if (!ReferenceEquals(selected, active)) ShowSelection(active);
         RefreshExamTitle();
         closeExam.Enabled = saveCopy.Enabled = addChoice.Enabled = addCase.Enabled = true;
         status.Text = System.IO.Path.GetFileName(opened.Path) ?? "New exam";
@@ -365,6 +366,7 @@ public sealed partial class MainForm : Form
 
     private void ShowSelection(ExamNode? node)
     {
+        ReleaseQuestionBrowser();
         selected = node;
         UpdateExplorerCommands();
         preview.Enabled = node?.Kind == "Question";
@@ -383,21 +385,8 @@ public sealed partial class MainForm : Form
         if (node is { Kind: "Question", Data: { } item })
         {
             properties.Content = CreateQuestionProperties(open, node, item);
-            var body = new StackLayout { Padding = 12, Spacing = 9, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-            body.Items.Add(Heading("Question"));
-            body.Items.Add(new TextArea { Text = ExamDocument.Value(item, "Stem"), ReadOnly = true, Height = 155 });
-            if (item["Choices"] is JsonArray choices && choices.Count > 0 && item["Pbq"] is not JsonObject)
-            {
-                var correct = (item["Correct"] as JsonArray)?.Select(index => (int?)index).ToHashSet() ?? [];
-                body.Items.Add(Heading("Answer choices"));
-                for (int i = 0; i < choices.Count; i++)
-                    body.Items.Add(new Label { Wrap = WrapMode.Word,
-                        Text = $"{(char)('A' + i)}. {(string?)choices[i]}" + (correct.Contains(i) ? "  (Correct)" : "") });
-            }
-            body.Items.Add(Heading("Explanation"));
-            body.Items.Add(new TextArea { Text = ExamDocument.Value(item, "Explanation"), ReadOnly = true, Height = 165 });
-            var questionContent = new Scrollable { Content = body };
-            if ((CreateDesignerButton(item) ?? CreateChoiceEditButton(item)) is { } edit)
+            var questionContent = CreateRichQuestionEditor(open, item);
+            if (CreateDesignerButton(item) is { } edit)
             {
                 var toolbar = new Panel
                 {
