@@ -200,6 +200,17 @@ namespace CertExamStudio_V2._0
             side.Children.Add(new TextBlock { Text = "Source and target regions", FontSize = 18, FontWeight = FontWeights.SemiBold });
             side.Children.Add(_instructions); side.Children.Add(_objects);
             _objects.SelectionChanged += (_, _) => { _selected = _objects.SelectedItem as SelectPlaceObject; RefreshProperties(); Redraw(); };
+            _objects.PreviewMouseRightButtonUp += (_, e) =>
+            {
+                if (e.OriginalSource is not DependencyObject source ||
+                    ItemsControl.ContainerFromElement(_objects, source) is not ListBoxItem { Content: SelectPlaceObject region } row)
+                    return;
+                var menu = CreateRegionMenu(region);
+                menu.PlacementTarget = row;
+                menu.Placement = PlacementMode.MousePoint;
+                menu.IsOpen = true;
+                e.Handled = true;
+            };
             side.Children.Add(new TextBlock { Text = "Region label", Margin = new Thickness(0, 12, 0, 3) }); side.Children.Add(_label);
             _label.TextChanged += (_, _) => { if (_refreshing || _selected == null) return; _selected.Label = _label.Text; _objects.Items.Refresh(); };
             side.Children.Add(new TextBlock { Text = "Canvas dimensions (pixels)", Margin = new Thickness(0, 14, 0, 4) });
@@ -268,11 +279,25 @@ namespace CertExamStudio_V2._0
             }
             SetMode(ToolMode.Select); Redraw(); e.Handled = true;
         }
+        private ContextMenu CreateRegionMenu(SelectPlaceObject region)
+        {
+            var menu = new ContextMenu();
+            var delete = new MenuItem { Header = "Delete" };
+            delete.Click += (_, _) => RemoveRegion(region);
+            menu.Items.Add(delete);
+            return menu;
+        }
         private void RemoveSelected()
         {
-            if (_selected == null) return;
-            Remember(); var id = _selected.Id; _data.Objects.Remove(_selected);
-            foreach (var t in _data.Objects.Where(x => x.CorrectSourceId == id)) t.CorrectSourceId = null;
+            if (_selected is { } region) RemoveRegion(region);
+        }
+        private void RemoveRegion(SelectPlaceObject region)
+        {
+            if (!_data.Objects.Contains(region)) return;
+            Remember();
+            _data.Objects.Remove(region);
+            foreach (var target in _data.Objects.Where(item => item.CorrectSourceId == region.Id))
+                target.CorrectSourceId = null;
             _selected = null; RefreshObjectList(); Redraw();
         }
         private void RefreshObjectList() { _objects.ItemsSource = null; _objects.ItemsSource = _data.Objects; }
@@ -384,6 +409,7 @@ namespace CertExamStudio_V2._0
                 var stroke = obj.IsTarget ? Brushes.Red : Brushes.DodgerBlue;
                 var box = new Border { Width = obj.Width * _zoom, Height = obj.Height * _zoom, Background = Brushes.Transparent,
                     BorderBrush = stroke, BorderThickness = new Thickness(obj == _selected ? 3 : 2), Cursor = _mode == ToolMode.Select ? Cursors.SizeAll : Cursors.Cross };
+                box.ContextMenu = CreateRegionMenu(obj);
                 Canvas.SetLeft(box, obj.X * _zoom); Canvas.SetTop(box, obj.Y * _zoom); _canvas.Children.Add(box);
                 Point start = default; double x = 0, y = 0; bool moving = false;
                 box.MouseLeftButtonDown += (_, e) =>
@@ -406,6 +432,7 @@ namespace CertExamStudio_V2._0
                 foreach (var (hx, hy) in new[] { (0d, 0d), (.5, 0d), (1d, 0d), (0d, .5), (1d, .5), (0d, 1d), (.5, 1d), (1d, 1d) })
                 {
                     var thumb = new Thumb { Width = 9, Height = 9, Background = Brushes.White, BorderBrush = stroke, BorderThickness = new Thickness(1), Cursor = hx == .5 ? Cursors.SizeNS : hy == .5 ? Cursors.SizeWE : hx == hy ? Cursors.SizeNWSE : Cursors.SizeNESW };
+                    thumb.ContextMenu = CreateRegionMenu(obj);
                     Canvas.SetLeft(thumb, (obj.X + hx * obj.Width) * _zoom - 4.5);
                     Canvas.SetTop(thumb, (obj.Y + hy * obj.Height) * _zoom - 4.5);
                     _canvas.Children.Add(thumb);

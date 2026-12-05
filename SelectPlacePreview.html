@@ -55,6 +55,9 @@
   #regions li { margin: 5px 0; }
   #regions label { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; }
   .actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  #region-menu { position:fixed; z-index:2; padding:4px; border:1px solid #aaa; background:#f7f7f7;
+    box-shadow:0 2px 6px #0003; }
+  #region-menu button { min-width:82px; text-align:left; }
   button { font: inherit; padding: 5px 10px; }
 </style>
 </head>
@@ -102,6 +105,9 @@ __DESIGNER_TABS__
   <button id="show">Show Answer</button>
 </div>
 <p id="status" role="status"></p>
+<div id="region-menu" role="menu" aria-label="Region actions" hidden>
+  <button id="region-menu-delete" type="button" role="menuitem">Delete</button>
+</div>
 <script>
   const question = __QUESTION_JSON__;
   const authoring = __AUTHORING__;
@@ -185,6 +191,54 @@ __DESIGNER_TABS__
   }
 
   if (authoring) {
+    const menu = byId('region-menu');
+    const deleteItem = byId('region-menu-delete');
+    let menuRegion = null;
+    let menuAnchor = null;
+    function dismissMenu(restoreFocus = false) {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      if (restoreFocus) menuAnchor?.focus();
+      menuRegion = menuAnchor = null;
+    }
+    document.addEventListener('contextmenu', event => {
+      dismissMenu();
+      if (mode !== 'design') return;
+      const anchor = event.target.closest('[data-region], [data-select-region], .resize-handle');
+      if (!anchor) return;
+      const id = anchor.dataset.region ?? anchor.dataset.selectRegion ?? selected;
+      menuRegion = objects.find(item => item.Id === id);
+      if (!menuRegion) return;
+      event.preventDefault();
+      const bounds = anchor.getBoundingClientRect();
+      select(id);
+      menuAnchor = anchor.matches('.resize-handle') ? null : anchor;
+      menu.hidden = false;
+      const keyboard = event.button !== 2;
+      menu.style.left = Math.max(0, Math.min(keyboard ? bounds.left : event.clientX, innerWidth - menu.offsetWidth)) + 'px';
+      menu.style.top = Math.max(0, Math.min(keyboard ? bounds.bottom : event.clientY, innerHeight - menu.offsetHeight)) + 'px';
+      deleteItem.focus();
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!menu.contains(event.target)) dismissMenu();
+    });
+    document.addEventListener('focusin', event => {
+      if (!menu.contains(event.target)) dismissMenu();
+    });
+    deleteItem.onkeydown = event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismissMenu(true);
+    };
+    deleteItem.onclick = () => {
+      const region = menuRegion;
+      dismissMenu();
+      if (mode === 'design' && objects.includes(region)) {
+        removeRegion(region);
+        byId('design').focus();
+      }
+    };
     window.sendPlacement = prefix => window.eto.postMessage(prefix + JSON.stringify(snapshot()));
     window.importPlacementBackground = data => {
       remember();
