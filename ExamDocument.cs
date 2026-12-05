@@ -52,6 +52,32 @@ internal sealed partial class ExamDocument
 
     internal bool ShowsDescription => Flag(document, "ShowDescription");
 
+    internal JsonObject AddPracticeSet(string title)
+    {
+        title = title.Trim();
+        if (title.Length == 0) throw new InvalidDataException("Enter a practice set name.");
+        if (Entries("PracticeSets").Any(set => Value(set, "Title").Equals(title, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("That practice set already exists.");
+
+        var added = new JsonObject { ["Id"] = Guid.NewGuid().ToString("N"), ["Title"] = title };
+        Catalog("PracticeSets").Add(added);
+        IsDirty = true;
+        return added;
+    }
+
+    internal void SwapExplorerEntries(string collection, JsonObject first, JsonObject second)
+    {
+        var entries = Catalog(collection);
+        int from = entries.IndexOf(first);
+        int to = entries.IndexOf(second);
+        if (from < 0 || to < 0 || from == to) return;
+
+        entries[from] = null;
+        entries[to] = first;
+        entries[from] = second;
+        IsDirty = true;
+    }
+
     internal JsonObject AddCaseStudy(string title, string scenario)
     {
         if (string.IsNullOrWhiteSpace(title)) throw new InvalidDataException("Enter a case study title.");

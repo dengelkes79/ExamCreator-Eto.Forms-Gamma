@@ -29,7 +29,12 @@ public sealed partial class MainForm : Form
     private readonly Command deleteCase = new() { MenuText = "Delete Case Study...", Enabled = false };
     private readonly Command preview = new() { MenuText = "Preview", Enabled = false };
     private readonly Control welcome;
-    private readonly Control emptyExplorer;
+    private readonly TextBox questionSearch = new() { PlaceholderText = "Find a question", Enabled = false };
+    private readonly Command addPracticeSet = new() { MenuText = "Add Practice Set", Enabled = false };
+    private readonly Command moveUp = new() { MenuText = "Move up", Enabled = false };
+    private readonly Command moveDown = new() { MenuText = "Move down", Enabled = false };
+    private readonly Command findNext = new() { MenuText = "Find next", Enabled = false };
+    private ExamNode? examRoot;
     private ExamDocument? exam;
     private ExamNode? selected;
     private bool previewLoaded;
@@ -72,7 +77,7 @@ public sealed partial class MainForm : Form
         var about = new Command { MenuText = "About CertExam Studio" };
         about.Executed += (_, _) => MessageBox.Show(this, "CertExam Studio 2.0 · Gamma");
         welcome = CreateWelcome(create);
-        emptyExplorer = CreateEmptyExplorer();
+        explorerHost.Content = CreateExplorer();
 
         explorer.Columns.Add(new GridColumn { DataCell = new TextBoxCell(0), AutoSize = true });
         explorer.SelectedItemChanged += (_, _) => ShowSelection(explorer.SelectedItem as ExamNode);
@@ -182,45 +187,60 @@ public sealed partial class MainForm : Form
         });
     }
 
-    private static Control CreateEmptyExplorer() => new TableLayout
+    private Control CreateExplorer()
     {
-        Padding = new Padding(10, 7),
-        Spacing = new Size(4, 5),
-        Rows =
+        addPracticeSet.Executed += (_, _) => AddPracticeSet();
+        moveUp.Executed += (_, _) => MoveExplorerItem(-1);
+        moveDown.Executed += (_, _) => MoveExplorerItem(1);
+        findNext.Executed += (_, _) => FindNextQuestion();
+        questionSearch.TextChanged += (_, _) => UpdateExplorerCommands();
+        questionSearch.KeyDown += (_, args) =>
         {
-            new TableRow(new StackLayout
+            if (args.KeyData != Keys.Enter || !findNext.Enabled) return;
+            findNext.Execute();
+            args.Handled = true;
+        };
+
+        return new TableLayout
+        {
+            Padding = new Padding(10, 7),
+            Spacing = new Size(4, 5),
+            Rows =
             {
-                Orientation = Orientation.Horizontal, Spacing = 4,
-                Items =
+                new TableRow(new StackLayout
                 {
-                    ToolbarIcon(new Command { MenuText = "Add Practice Set", Enabled = false }, graphics =>
+                    Orientation = Orientation.Horizontal, Spacing = 4,
+                    Items =
                     {
-                        graphics.DrawLines(Ink, [new(3, 15), new(3, 5), new(7, 5), new(9, 7),
-                            new(17, 7), new(17, 15), new(3, 15)]);
-                        graphics.DrawLine(Ink, 8, 11, 13, 11);
-                        graphics.DrawLine(Ink, 10.5f, 8.5f, 10.5f, 13.5f);
-                    }),
-                    ToolbarIcon(new Command { MenuText = "Add Question", Enabled = false }, graphics =>
-                    {
-                        graphics.DrawLines(Ink, [new(5, 2.5f), new(11, 2.5f), new(15, 6.5f),
-                            new(15, 17.5f), new(5, 17.5f), new(5, 2.5f)]);
-                        graphics.DrawLines(Ink, [new(11, 2.5f), new(11, 6.5f), new(15, 6.5f)]);
-                        graphics.DrawLine(Ink, 7.5f, 11.5f, 12.5f, 11.5f);
-                        graphics.DrawLine(Ink, 10, 9, 10, 14);
-                    }),
-                    new Button { Text = "↑", ToolTip = "Move question up", Enabled = false, Width = 34, Height = 30 },
-                    new Button { Text = "↓", ToolTip = "Move question down", Enabled = false, Width = 34, Height = 30 }
-                }
-            }),
-            new TableRow(new TableCell(new TableLayout
-            {
-                Spacing = new Size(4, 0),
-                Rows = { new TableRow(new TableCell(new TextBox { PlaceholderText = "Find a question", Enabled = false }, true),
-                    new Button { Text = "Find next", Enabled = false, Height = 30 }) }
-            }, true)),
-            new TableRow(new Panel()) { ScaleHeight = true }
-        }
-    };
+                        ToolbarIcon(addPracticeSet, graphics =>
+                        {
+                            graphics.DrawLines(Ink, [new(3, 15), new(3, 5), new(7, 5), new(9, 7),
+                                new(17, 7), new(17, 15), new(3, 15)]);
+                            graphics.DrawLine(Ink, 8, 11, 13, 11);
+                            graphics.DrawLine(Ink, 10.5f, 8.5f, 10.5f, 13.5f);
+                        }),
+                        ToolbarIcon(addChoice, graphics =>
+                        {
+                            graphics.DrawLines(Ink, [new(5, 2.5f), new(11, 2.5f), new(15, 6.5f),
+                                new(15, 17.5f), new(5, 17.5f), new(5, 2.5f)]);
+                            graphics.DrawLines(Ink, [new(11, 2.5f), new(11, 6.5f), new(15, 6.5f)]);
+                            graphics.DrawLine(Ink, 7.5f, 11.5f, 12.5f, 11.5f);
+                            graphics.DrawLine(Ink, 10, 9, 10, 14);
+                        }),
+                        new Button { Command = moveUp, Text = "↑", ToolTip = "Move up", Width = 34, Height = 30 },
+                        new Button { Command = moveDown, Text = "↓", ToolTip = "Move down", Width = 34, Height = 30 }
+                    }
+                }),
+                new TableRow(new TableCell(new TableLayout
+                {
+                    Spacing = new Size(4, 0),
+                    Rows = { new TableRow(new TableCell(questionSearch, true),
+                        new Button { Command = findNext, Text = "Find next", Height = 30 }) }
+                }, true)),
+                new TableRow(new TableCell(explorer, true)) { ScaleHeight = true }
+            }
+        };
+    }
 
     private static Panel Card(Control body) => new()
     {
@@ -285,7 +305,9 @@ public sealed partial class MainForm : Form
         Title = "CertExam Studio 2.0";
         ShowSelection(null);
         editorHost.Content = welcome;
-        explorerHost.Content = emptyExplorer;
+        examRoot = null;
+        explorer.Visible = false;
+        questionSearch.Text = "";
         status.Text = "Ready";
         questionCount.Text = "Questions: 0";
     }
@@ -326,8 +348,10 @@ public sealed partial class MainForm : Form
         var other = questions.Where(item => !caseIds.Contains(CaseId(item)) && !setIds.Contains(SetId(item))).ToArray();
         if (other.Length > 0) AddGroup("Other questions", "Practice Set", null, other);
 
+        if (exam != opened) questionSearch.Text = "";
         exam = opened;
-        explorerHost.Content = explorer;
+        examRoot = root;
+        explorer.Visible = true;
         explorer.DataStore = new TreeGridItemCollection { root };
         var active = focus == null ? root : root.Children.OfType<ExamNode>()
             .SelectMany(branch => branch.Children.OfType<ExamNode>().Prepend(branch)).FirstOrDefault(node => node.Data == focus) ?? root;
@@ -342,6 +366,7 @@ public sealed partial class MainForm : Form
     private void ShowSelection(ExamNode? node)
     {
         selected = node;
+        UpdateExplorerCommands();
         preview.Enabled = node?.Kind == "Question";
         deleteCase.Enabled = node is { Kind: "Case Study", Data: not null };
         previewLoaded = false;
