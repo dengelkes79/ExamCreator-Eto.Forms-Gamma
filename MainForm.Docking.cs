@@ -13,7 +13,7 @@ public sealed partial class MainForm
     private const string DockDragFormat = "application/x-certexam-dock-item";
     private bool closingWorkspace;
 
-    private enum DockPosition { Top, Left, Right, Floating }
+    private enum DockPosition { Top, Left, Right, Floating, Hidden }
 
     private sealed class DockItem(string title, Size size, DockPosition home)
     {
@@ -38,12 +38,14 @@ public sealed partial class MainForm
             MenuText = "Set Default Layout",
             Shortcut = Application.Instance.CommonModifier | Keys.Shift | Keys.L
         };
+        var showExplorer = new Command { MenuText = "Show Exam Explorer", Enabled = false };
+        var showProperties = new Command { MenuText = "Show Properties", Enabled = false };
         MenuBar BuildMenu() => new()
         {
             Items =
             {
                 new SubMenuItem { Text = "&File", Items = { create, open, saveCopy, closeExam, exit } },
-                new SubMenuItem { Text = "&View", Items = { preview, reset } },
+                new SubMenuItem { Text = "&View", Items = { preview, showExplorer, showProperties, reset } },
                 new SubMenuItem { Text = "E&xam", Items = { addCase, deleteCase } },
                 new SubMenuItem { Text = "&Question", Items = { addChoice } },
                 new SubMenuItem { Text = "&Help", Items = { about } }
@@ -155,7 +157,32 @@ public sealed partial class MainForm
         void UpdateDock(DockItem item)
         {
             if (item.Home == DockPosition.Top) UpdateTop(item);
-            else UpdateSidebars();
+            else
+            {
+                UpdateSidebars();
+                showExplorer.Enabled = examExplorer.Position == DockPosition.Hidden;
+                showProperties.Enabled = examProperties.Position == DockPosition.Hidden;
+            }
+        }
+
+        void SnapFloatingWindow(DockItem item, Form window)
+        {
+            if (closingWorkspace || item.Window != window || item.Position != DockPosition.Floating) return;
+            const int edgeDistance = 44;
+            var pointer = workspaceHost.PointFromScreen(Mouse.Position);
+            if (item.Home == DockPosition.Top)
+            {
+                var topPoint = Content.PointFromScreen(Mouse.Position);
+                if (topPoint.X >= 0 && topPoint.X <= workspaceHost.Width &&
+                    Math.Abs(topPoint.Y) <= edgeDistance)
+                    Place(item, DockPosition.Top, default);
+                return;
+            }
+            if (pointer.Y < 0 || pointer.Y > workspaceHost.Height) return;
+            if (Math.Abs(pointer.X) <= edgeDistance)
+                Place(item, DockPosition.Left, default);
+            else if (Math.Abs(pointer.X - workspaceHost.Width) <= edgeDistance)
+                Place(item, DockPosition.Right, default);
         }
 
         void Place(DockItem item, DockPosition position, PointF location)
@@ -190,9 +217,11 @@ public sealed partial class MainForm
             {
                 item.Window = null;
                 if (closingWorkspace) return;
-                if (item.Position == DockPosition.Floating) item.Position = item.Home;
+                if (item.Position == DockPosition.Floating)
+                    item.Position = item.Home == DockPosition.Top ? item.Home : DockPosition.Hidden;
                 UpdateDock(item);
             };
+            TrackFloatingWindowMove(window, () => SnapFloatingWindow(item, window));
             window.Show();
         }
 
@@ -282,6 +311,8 @@ public sealed partial class MainForm
         UpdateSidebars();
         left.Position = DefaultExplorerHeight;
 
+        showExplorer.Executed += (_, _) => Place(examExplorer, examExplorer.Home, default);
+        showProperties.Executed += (_, _) => Place(examProperties, examProperties.Home, default);
         reset.Executed += (_, _) =>
         {
             foreach (var item in items) Place(item, item.Home, default);
@@ -325,6 +356,62 @@ public sealed partial class MainForm
                 })
             }
         };
+    }
+
+    private static void TrackFloatingWindowMove(Form window, Action finished)
+    {
+#if ETO_WPF
+        const int Moving = 0x0216;
+        const int EnterSizeMove = 0x0231;
+        const int ExitSizeMove = 0x0232;
+        window.Shown += (_, _) =>
+        {
+            if (window.ControlObject is not System.Windows.Window native ||
+                System.Windows.PresentationSource.FromVisual(native) is not System.Windows.Interop.HwndSource source)
+                return;
+
+            bool moved = false;
+            Point originalLocation = default;
+            System.Windows.Interop.HwndSourceHook hook =
+                (IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+                {
+                    if (message == EnterSizeMove)
+                    {
+                        originalLocation = window.Location;
+                        moved = false;
+                    }
+                    else if (message == Moving)
+                        moved = true;
+                    else if (message == ExitSizeMove && moved)
+                    {
+                        moved = false;
+                        if (window.Location != originalLocation)
+                            Application.Instance.AsyncInvoke(finished);
+                    }
+                    return IntPtr.Zero;
+                };
+            source.AddHook(hook);
+            native.Closing += (_, _) => source.RemoveHook(hook);
+        };
+#else
+        var release = new UITimer { Interval = 0.05 };
+        window.LocationChanged += (_, _) =>
+        {
+            if (Mouse.Buttons.HasFlag(MouseButtons.Primary))
+                release.Start();
+        };
+        release.Elapsed += (_, _) =>
+        {
+            if (Mouse.Buttons.HasFlag(MouseButtons.Primary)) return;
+            release.Stop();
+            finished();
+        };
+        window.Closed += (_, _) =>
+        {
+            release.Stop();
+            release.Dispose();
+        };
+#endif
     }
 
     private static Bitmap CreateDockPreview(DockItem item)
