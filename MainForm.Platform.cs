@@ -60,21 +60,21 @@ public sealed partial class MainForm
         try { ApplyPlacement(question, JsonSerializer.SerializeToNode(editor.Result)!.AsObject()); }
         catch (Exception error) { MessageBox.Show(this, error.Message, "Could not apply PBQ changes"); }
 #else
-        var placement = CanPreviewPlacement(question) ? question["Pbq"]!.AsObject() : ChoosePlacementBackground();
-        if (placement is null) return;
+        var placement = question["Pbq"] as JsonObject ?? new JsonObject();
 
         using var editor = new Dialog
         {
-            Title = "Select and Place | PBQ Designer",
-            ClientSize = new Size(1140, 740),
+            Title = "Select and Place — PBQ Designer",
+            ClientSize = new Size(1240, 790),
             MinimumSize = new Size(660, 450)
         };
         var view = new WebView();
-        var apply = new Button { Text = "Apply", Enabled = false };
+        var apply = new Button { Text = "Save PBQ", Enabled = false };
         var cancel = new Button { Text = "Cancel" };
-        var buttons = new StackLayout
+        var buttons = new TableLayout
         {
-            Orientation = Orientation.Horizontal, Spacing = 8, Items = { apply, cancel }
+            Spacing = new Size(8, 0),
+            Rows = { new TableRow(new TableCell(null, true), apply, cancel) }
         };
         editor.Content = new TableLayout
         {
@@ -82,16 +82,27 @@ public sealed partial class MainForm
             Rows =
             {
                 new TableRow(new TableCell(view, true)) { ScaleHeight = true },
-                new TableRow(new TableCell(new Panel { Content = buttons }, true))
+                new TableRow(new TableCell(buttons, true))
             }
         };
         editor.AbortButton = cancel;
         string? prefix = null;
         TaskCompletionSource<string>? pending = null;
-        view.MessageReceived += (_, message) =>
+        view.MessageReceived += async (_, message) =>
         {
             if (prefix is { } key && message.Message.StartsWith(key, StringComparison.Ordinal))
                 pending?.TrySetResult(message.Message[key.Length..]);
+            else if (pending is null && message.Message is "placement:import" or "placement:replace")
+            {
+                if (message.Message == "placement:replace" &&
+                    MessageBox.Show(editor, "Clear existing source and target regions for the new background?",
+                        "Replace background", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                if (ChoosePlacementBackground(editor) is { } background)
+                {
+                    try { await view.ExecuteScriptAsync($"window.importPlacementBackground({background.ToJsonString()});"); }
+                    catch (Exception error) { MessageBox.Show(editor, error.Message, "Could Not Import Background"); }
+                }
+            }
         };
         view.DocumentLoaded += (_, _) => apply.Enabled = true;
         cancel.Click += (_, _) => editor.Close();
@@ -105,12 +116,10 @@ public sealed partial class MainForm
             bool applied = false;
             try
             {
-                await view.ExecuteScriptAsync($"window.sendPlacementRegions({JsonSerializer.Serialize(prefix)});");
+                await view.ExecuteScriptAsync($"window.sendPlacement({JsonSerializer.Serialize(prefix)});");
                 string payload = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                if (JsonNode.Parse(payload) is not JsonArray regions)
-                    throw new InvalidDataException("The PBQ editor returned an invalid region list.");
-                var data = placement.DeepClone().AsObject();
-                data["Objects"] = regions;
+                if (JsonNode.Parse(payload) is not JsonObject data)
+                    throw new InvalidDataException("The PBQ editor returned invalid placement data.");
                 ApplyPlacement(question, data);
                 applied = true;
             }
@@ -130,11 +139,11 @@ public sealed partial class MainForm
     }
 
 #if !ETO_WPF
-    private JsonObject? ChoosePlacementBackground()
+    private JsonObject? ChoosePlacementBackground(Window owner)
     {
         using var picker = new OpenFileDialog { Title = "Choose Select and Place Background" };
         picker.Filters.Add(new FileFilter("Images", ".png", ".jpg", ".jpeg", ".gif", ".bmp"));
-        if (picker.ShowDialog(this) != DialogResult.Ok) return null;
+        if (picker.ShowDialog(owner) != DialogResult.Ok) return null;
 
         try
         {
@@ -157,7 +166,7 @@ public sealed partial class MainForm
         }
         catch (Exception error)
         {
-            MessageBox.Show(this, error.Message, "Could Not Open Background Image");
+            MessageBox.Show(owner, error.Message, "Could Not Open Background Image");
             return null;
         }
     }
@@ -168,9 +177,8 @@ public sealed partial class MainForm
         using var reader = new StreamReader(stream);
         const string designerTabs = """
             <nav id="tabs" role="tablist" aria-label="Select and Place Designer">
-              <button id="design" type="button" role="tab" aria-selected="false">Question Design</button>
-              <button id="solution" type="button" role="tab" aria-selected="false">Solution</button>
-              <button id="preview" type="button" role="tab" aria-selected="true">Student Preview</button>
+              <button id="design" type="button" role="tab" aria-selected="false">1. Question Design</button>
+              <button id="solution" type="button" role="tab" aria-selected="false">2. Solution</button>
             </nav>
             """;
         string html = reader.ReadToEnd()

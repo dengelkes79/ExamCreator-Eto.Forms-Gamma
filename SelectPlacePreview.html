@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
-<title>Question 207</title>
+<title>Select and Place</title>
 <style>
   body { font: 16px system-ui; color: #242037; margin: 20px; }
   h1 { font-size: 1.35rem; color: #30206e; }
@@ -16,34 +16,36 @@
   .target { border-style: dashed; border-color: #786b92; }
   .region:focus-visible, .region[aria-pressed=true], .target.over { border-color: #59419c; background: #59419c26; }
   .crop { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-  #tabs:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-  #tabs [aria-selected=true] { background: #e8defa; border-color: #786b92; }
-  #design-tools:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:10px 0; }
-  #design-tools [aria-pressed=true] { background:#e8defa; border-color:#786b92; }
-  #zoom-level { color:#4d4260; white-space:nowrap; }
-  body.designer { margin:12px; }
-  .designer h1 { margin:0 0 10px; }
-  .designer #instructions { margin:8px 0; }
-  .designer #workspace { display:grid; grid-template-columns:minmax(0, 1fr) minmax(225px, 29%); gap:12px; }
+  body.designer { margin:0; height:100vh; display:flex; flex-direction:column; font:13px system-ui; color:#242424; }
+  .designer button { padding:4px 8px; }
+  .designer #question-name, .designer #stem[hidden] { display:none; }
+  #tabs { display:flex; padding:5px 8px 0; background:#f3f3f3; border-bottom:1px solid #c9c9c9; }
+  #tabs [aria-selected=true] { background:white; }
+  #design-tools:not([hidden]) { display:flex; flex-wrap:wrap; gap:4px; align-items:center; padding:6px 8px;
+    background:#f7f7f7; border-bottom:1px solid #d5d5d5; }
+  #design-tools [aria-pressed=true], #regions [aria-pressed=true] { background:#e4edf7; border-color:#6586a8; }
+  #zoom-level { white-space:nowrap; margin-left:4px; }
+  .designer #workspace { display:grid; grid-template-columns:minmax(0, 1fr) minmax(195px, 270px); flex:1; min-height:0; }
   .designer #workspace.candidate { grid-template-columns:minmax(0, 1fr); }
-  .designer #canvas { overflow:auto; min-height:280px; height:clamp(280px, 58vh, 720px);
-    border:1px solid #d8cfe5; background:#f6f2fb; box-sizing:border-box; }
+  .designer #canvas { overflow:auto; background:white; }
   .designer #canvas-stage { box-sizing:border-box; display:grid; place-items:center; min-width:100%; min-height:100%; padding:18px; }
-  .designer #board { max-width:none; background:white; }
-  .designer #region-panel:not([hidden]) { max-height:clamp(280px, 58vh, 720px); overflow:auto;
-    border:1px solid #d8cfe5; border-radius:5px; background:white; }
-  .designer #region-title { font-size:1rem; margin:0; padding:10px; background:#e9e1f9; color:#30206e; }
-  .designer #regions { list-style:none; margin:0; padding:8px; }
-  .designer #regions li { display:flex; flex-wrap:wrap; align-items:center; gap:5px; padding:4px 0; }
-  .designer #regions label { flex:1; min-width:95px; margin:0; }
-  .designer #regions input, .designer #regions select { max-width:100%; min-width:0; }
-  .designer #regions input { width:100%; }
-  .designer #regions [aria-pressed=true] { background:#e8defa; }
-  @media(max-width:680px) {
-    .designer #workspace { grid-template-columns:minmax(0, 1fr); }
-    .designer #canvas { min-height:210px; height:40vh; }
-    .designer #region-panel:not([hidden]) { max-height:26vh; }
-  }
+  .designer #board { max-width:none; overflow:visible; }
+  .designer #board[hidden] { display:none; }
+  .designer #region-panel { overflow:auto; padding:12px; border-left:1px solid #ddd; }
+  .designer #region-title { font-size:16px; margin:0 0 8px; }
+  .designer #regions { list-style:none; margin:8px 0 12px; padding:3px; border:1px solid #bbb;
+    min-height:78px; max-height:155px; overflow:auto; }
+  .designer #regions li { margin:0; }
+  .designer #regions button { width:100%; text-align:left; }
+  .designer #regions select, #region-label, #canvas-settings button { width:100%; box-sizing:border-box; }
+  #canvas-settings label { display:block; margin:12px 0 3px; }
+  #canvas-settings input[type=number] { width:44%; box-sizing:border-box; margin-bottom:5px; }
+  .designer #status, .designer .actions { margin:6px 8px; }
+  .designer #status:empty { display:none; }
+  .resize-handle { position:absolute; width:8px; height:8px; background:white; border:1px solid #333;
+    transform:translate(-50%, -50%); touch-action:none; }
+  .resize-handle[data-corner=nw], .resize-handle[data-corner=se] { cursor:nwse-resize; }
+  .resize-handle[data-corner=ne], .resize-handle[data-corner=sw] { cursor:nesw-resize; }
   #board[data-design] { touch-action: none; user-select: none; }
   #board[data-design] .source { border-color: #286bb1; }
   #board[data-design] .target { border: 2px solid #b6364a; }
@@ -62,10 +64,16 @@ __DESIGNER_TABS__
 <p id="stem"></p>
 <p id="instructions"></p>
 <div id="design-tools" role="toolbar" aria-label="Question design tools" hidden>
+  <button type="button" id="undo" disabled>Undo</button>
+  <button type="button" id="redo" disabled>Redo</button>
+  <button type="button" id="import">Import background</button>
   <button type="button" data-tool="move" aria-pressed="true">Select / Move</button>
+  <button type="button" data-tool="resize" aria-pressed="false">Resize image</button>
   <button type="button" data-tool="source" aria-pressed="false">Draw source (blue)</button>
   <button type="button" data-tool="target" aria-pressed="false">Draw target (red)</button>
   <button type="button" id="delete-selected" disabled>Delete selected</button>
+  <button type="button" id="preview">Student preview</button>
+  <button type="button" id="back-design" hidden>Back to Question Design</button>
   <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
   <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
   <button type="button" id="zoom-actual">100%</button>
@@ -73,10 +81,19 @@ __DESIGNER_TABS__
   <output id="zoom-level"></output>
 </div>
 <div id="workspace">
-  <div id="canvas"><div id="canvas-stage"><div id="board" aria-label="Select and Place answer area"></div></div></div>
+  <div id="canvas"><div id="canvas-stage"><p id="empty-canvas" hidden></p><div id="board" aria-label="Select and Place answer area"></div></div></div>
   <aside id="region-panel" aria-labelledby="region-title" hidden>
     <h2 id="region-title">Source and target regions</h2>
+    <p id="design-instructions"></p>
     <ol id="regions" aria-label="Answer-area regions"></ol>
+    <div id="canvas-settings" hidden>
+      <label for="region-label">Region label</label>
+      <input id="region-label" type="text" disabled>
+      <label for="canvas-width">Canvas dimensions (pixels)</label>
+      <input id="canvas-width" type="number" aria-label="Canvas width" min="1" max="5000">
+      <input id="canvas-height" type="number" aria-label="Canvas height" min="1" max="5000">
+      <button type="button" id="apply-size">Apply canvas size</button>
+    </div>
   </aside>
 </div>
 <div class="actions">
@@ -88,7 +105,10 @@ __DESIGNER_TABS__
 <script>
   const question = __QUESTION_JSON__;
   const authoring = __AUTHORING__;
-  const {Width: width, Height: height, Background: background, Objects: objects} = question.Pbq;
+  let {Width: width = 900, Height: height = 550, Background: background = '', Objects: objects = []} = question.Pbq;
+  const undo = [];
+  const redo = [];
+  const snapshot = () => ({Width:width, Height:height, Background:background, Objects:objects.map(item => ({...item}))});
   const byId = id => document.getElementById(id);
   const board = byId('board');
   const status = byId('status');
@@ -112,20 +132,101 @@ __DESIGNER_TABS__
   let showing = false;
   let gesture = null;
 
-  if (authoring)
-    window.sendPlacementRegions = prefix => window.eto.postMessage(prefix + JSON.stringify(objects));
   byId('question-name').textContent = question.Name || 'Select and Place';
   byId('stem').textContent = question.Stem ?? '';
   document.body.classList.toggle('designer', authoring);
-  board.style.width = width + 'px';
-  board.style.aspectRatio = width + ' / ' + height;
-  const mime = background.startsWith('iVBORw0KGgo') ? 'png' :
-    background.startsWith('/9j/') ? 'jpeg' : background.startsWith('R0lGOD') ? 'gif' :
-    background.startsWith('Qk') ? 'bmp' : null;
-  if (!mime) throw new Error('Unsupported answer-area image format.');
   const image = document.createElement('img');
   image.alt = 'Answer-area background';
-  image.src = 'data:image/' + mime + ';base64,' + background;
+
+  function updateCanvas() {
+    const mime = background.startsWith('iVBORw0KGgo') ? 'png' :
+      background.startsWith('/9j/') ? 'jpeg' : background.startsWith('R0lGOD') ? 'gif' :
+      background.startsWith('Qk') ? 'bmp' : null;
+    if (mime) image.src = 'data:image/' + mime + ';base64,' + background;
+    else image.removeAttribute('src');
+    board.style.width = width + 'px';
+    board.style.aspectRatio = width + ' / ' + height;
+    byId('canvas-width').value = Math.round(width);
+    byId('canvas-height').value = Math.round(height);
+    board.hidden = !mime;
+    byId('empty-canvas').hidden = !!mime;
+    byId('empty-canvas').textContent = background ? 'Unsupported background image.' :
+      'Import a background image to begin.';
+  }
+  updateCanvas();
+
+  function remember() {
+    undo.push(snapshot());
+    if (undo.length > 30) undo.shift();
+    redo.length = 0;
+  }
+
+  function restore(data) {
+    ({Width:width, Height:height, Background:background, Objects:objects} = data);
+    selected = null;
+    placed.clear();
+    updateCanvas();
+    render();
+  }
+
+  function resizeImage(newWidth, newHeight) {
+    if (width === newWidth && height === newHeight) return;
+    remember();
+    for (const item of objects) {
+      item.X *= newWidth / width;
+      item.Width *= newWidth / width;
+      item.Y *= newHeight / height;
+      item.Height *= newHeight / height;
+    }
+    width = newWidth;
+    height = newHeight;
+    updateCanvas();
+    render();
+  }
+
+  if (authoring) {
+    window.sendPlacement = prefix => window.eto.postMessage(prefix + JSON.stringify(snapshot()));
+    window.importPlacementBackground = data => {
+      remember();
+      zoom = null;
+      setTool('move');
+      restore(data);
+    };
+    byId('import').onclick = () => window.eto.postMessage(objects.length ? 'placement:replace' : 'placement:import');
+    byId('undo').onclick = () => { if (undo.length) { redo.push(snapshot()); restore(undo.pop()); } };
+    byId('redo').onclick = () => { if (redo.length) { undo.push(snapshot()); restore(redo.pop()); } };
+    document.addEventListener('keydown', event => {
+      if (mode === 'preview' || event.target.matches('input, select, textarea, [contenteditable]')) return;
+      const key = event.key.toLowerCase();
+      const command = event.ctrlKey && !event.altKey && !event.metaKey
+        ? key === 'z' ? (event.shiftKey ? 'redo' : 'undo') : key === 'y' ? 'redo' : null
+        : !event.altKey && !event.metaKey && !event.shiftKey && key === 'delete' && mode === 'design'
+          ? 'delete-selected' : null;
+      if (command && !byId(command).disabled) {
+        event.preventDefault();
+        byId(command).click();
+      }
+    });
+    byId('apply-size').onclick = () => {
+      const w = byId('canvas-width').valueAsNumber;
+      const h = byId('canvas-height').valueAsNumber;
+      if (!(w >= 1 && h >= 1 && w <= 5000 && h <= 5000)) {
+        status.textContent = 'Enter a width and height between 1 and 5000 pixels.';
+        return;
+      }
+      status.textContent = '';
+      resizeImage(w, h);
+    };
+    byId('region-label').onchange = event => {
+      const item = objects.find(region => region.Id === selected);
+      const label = event.target.value.trim();
+      if (item && label && label !== item.Label) {
+        remember();
+        item.Label = label;
+        render();
+      } else if (item) event.target.value = item.Label;
+    };
+  }
 
   function setBounds(element, rect) {
     element.style.left = rect.X / width * 100 + '%';
@@ -162,9 +263,16 @@ __DESIGNER_TABS__
     tool = value;
     for (const button of toolButtons)
       button.setAttribute('aria-pressed', String(button.dataset.tool === value));
+    byId('design-instructions').textContent = {
+      move: 'Select a region and drag it to move it. Drag a corner handle to resize.',
+      resize: 'Drag an image corner to resize the image and all regions proportionally.',
+      source: 'Draw a rectangle around the content students will drag.',
+      target: 'Draw a rectangle around the destination area.'
+    }[value];
   }
 
   function removeRegion(item) {
+    remember();
     objects.splice(objects.indexOf(item), 1);
     for (const target of targets()) if (target.CorrectSourceId === item.Id) target.CorrectSourceId = null;
     placed.clear();
@@ -173,7 +281,7 @@ __DESIGNER_TABS__
   }
 
   if (authoring) {
-    for (const button of toolButtons) button.onclick = () => setTool(button.dataset.tool);
+    for (const button of toolButtons) button.onclick = () => { setTool(button.dataset.tool); select(null); };
     byId('delete-selected').onclick = () => {
       const item = objects.find(region => region.Id === selected);
       if (mode === 'design' && item) removeRegion(item);
@@ -187,7 +295,22 @@ __DESIGNER_TABS__
 
   function select(id) {
     selected = id;
-    byId('delete-selected').disabled = mode !== 'design' || !objects.some(item => item.Id === id);
+    const region = objects.find(item => item.Id === id);
+    byId('delete-selected').disabled = mode !== 'design' || !region;
+    byId('region-label').disabled = !region;
+    byId('region-label').value = region?.Label ?? '';
+    for (const handle of board.querySelectorAll('.resize-handle')) handle.remove();
+    if (mode === 'design' && background && (tool === 'resize' || (tool === 'move' && region))) {
+      const bounds = tool === 'resize' ? {X:0, Y:0, Width:width, Height:height} : region;
+      for (const corner of ['nw', 'ne', 'sw', 'se']) {
+        const handle = document.createElement('span');
+        handle.className = 'resize-handle';
+        handle.dataset.corner = corner;
+        handle.style.left = (bounds.X + (corner.endsWith('e') ? bounds.Width : 0)) / width * 100 + '%';
+        handle.style.top = (bounds.Y + (corner.startsWith('s') ? bounds.Height : 0)) / height * 100 + '%';
+        board.append(handle);
+      }
+    }
     for (const button of regionList.querySelectorAll('[data-select-region]'))
       button.setAttribute('aria-pressed', String(button.dataset.selectRegion === id));
     for (const button of board.querySelectorAll('[data-region]')) {
@@ -217,8 +340,10 @@ __DESIGNER_TABS__
     const source = sources().find(item => item.Id === id);
     if (showing || !source) return;
     if (mode === 'solution') {
+      if (target.CorrectSourceId !== id) remember();
       target.CorrectSourceId = id;
       renderRegionList();
+      updateHistory();
       status.textContent = source.Label + ' assigned to ' + target.Label + '.';
     } else {
       placed.set(target.Id, id);
@@ -239,40 +364,42 @@ __DESIGNER_TABS__
         for (const source of sources()) mapping.add(new Option(source.Label, source.Id));
         mapping.value = item.CorrectSourceId ?? '';
         mapping.onchange = () => {
+          remember();
           item.CorrectSourceId = mapping.value || null;
+          updateHistory();
           drawTarget(item);
         };
         label.append(item.Label, mapping);
         row.append(label);
       } else {
         const selectRegion = document.createElement('button');
-        selectRegion.textContent = item.IsTarget ? 'Target' : 'Source';
+        selectRegion.textContent = item.Label;
         selectRegion.dataset.selectRegion = item.Id;
         selectRegion.onclick = () => { setTool('move'); select(item.Id); };
         row.append(selectRegion);
-        const label = document.createElement('label');
-        const name = document.createElement('input');
-        name.value = item.Label;
-        name.onchange = () => {
-          item.Label = name.value.trim() || item.Label;
-          render();
-        };
-        label.append('Label', name);
-        row.append(label);
-        const remove = document.createElement('button');
-        remove.textContent = 'Delete';
-        remove.onclick = () => removeRegion(item);
-        row.append(remove);
       }
       regionList.append(row);
     }
+  }
+
+  function updateHistory() {
+    byId('undo').disabled = !undo.length;
+    byId('redo').disabled = !redo.length;
   }
 
   function render() {
     board.replaceChildren(image);
     board.toggleAttribute('data-design', mode === 'design');
     byId('stem').hidden = mode !== 'preview';
-    byId('design-tools').hidden = mode !== 'design';
+    byId('design-tools').hidden = !authoring || mode === 'solution';
+    for (const control of byId('design-tools').children)
+      control.hidden = mode === 'preview' ? control.id !== 'back-design' : control.id === 'back-design';
+    for (const control of [...toolButtons, byId('preview'), byId('apply-size')]) control.disabled = !background;
+    byId('canvas-settings').hidden = mode !== 'design';
+    byId('instructions').hidden = authoring && mode !== 'preview';
+    if (mode === 'solution') byId('design-instructions').textContent = 'Drag reusable sources into targets or choose their correct matches below.';
+    else setTool(tool);
+    updateHistory();
     byId('region-panel').hidden = mode === 'preview';
     byId('workspace').classList.toggle('candidate', mode === 'preview');
     byId('region-title').textContent = mode === 'solution' ? 'Correct source for each target' : 'Source and target regions';
@@ -333,13 +460,20 @@ __DESIGNER_TABS__
   }
   board.onpointerdown = event => {
     if (!authoring || mode !== 'design' || event.button !== 0 || gesture) return;
-    const item = objects.find(region => region.Id === event.target.dataset.region);
+    if (!background) return;
+    const corner = event.target.dataset.corner;
+    const item = objects.find(region => region.Id === (corner ? selected : event.target.dataset.region));
+    if (tool === 'resize' && !corner) return;
     if (tool === 'move' && !item) { select(null); return; }
     event.preventDefault();
     const [x, y] = point(event);
-    if (tool === 'move') {
+    if (tool === 'resize') {
+      const scale = (zoom ?? fitScale());
+      gesture = {id:event.pointerId, clientX:event.clientX, clientY:event.clientY, corner, scale, resizeImage:true};
+    } else if (tool === 'move') {
       select(item.Id);
-      gesture = {id:event.pointerId, x, y, item, element:event.target};
+      const element = [...board.querySelectorAll('[data-region]')].find(button => button.dataset.region === item.Id);
+      gesture = {id:event.pointerId, x, y, item, element, corner};
     } else {
       const element = document.createElement('span');
       element.className = 'draft-region';
@@ -350,8 +484,30 @@ __DESIGNER_TABS__
   };
   board.onpointermove = event => {
     if (gesture?.id !== event.pointerId) return;
+    if (gesture.resizeImage) {
+      const dx = (event.clientX - gesture.clientX) * (gesture.corner.endsWith('e') ? 1 : -1);
+      const dy = (event.clientY - gesture.clientY) * (gesture.corner.startsWith('s') ? 1 : -1);
+      const factor = Math.max(1 / Math.min(width, height), Math.min(5000 / Math.max(width, height),
+        1 + (dx * width + dy * height) / (gesture.scale * (width * width + height * height))));
+      gesture.size = [width * factor, height * factor];
+      board.style.width = gesture.size[0] * gesture.scale + 'px';
+      return;
+    }
     const [x, y] = point(event);
-    const {item, x:startX, y:startY} = gesture;
+    const {item, corner, x:startX, y:startY} = gesture;
+    if (item && corner) {
+      const right = item.X + item.Width;
+      const bottom = item.Y + item.Height;
+      const minWidth = Math.min(3, item.Width);
+      const minHeight = Math.min(3, item.Height);
+      const left = corner.endsWith('w') ? clamp(item.X + x - startX, right - minWidth) : item.X;
+      const top = corner.startsWith('n') ? clamp(item.Y + y - startY, bottom - minHeight) : item.Y;
+      const newRight = corner.endsWith('e') ? Math.max(left + minWidth, Math.min(width, right + x - startX)) : right;
+      const newBottom = corner.startsWith('s') ? Math.max(top + minHeight, Math.min(height, bottom + y - startY)) : bottom;
+      gesture.bounds = {X:left, Y:top, Width:newRight-left, Height:newBottom-top};
+      setBounds(gesture.element, gesture.bounds);
+      return;
+    }
     gesture.bounds = item
       ? {...item, X:clamp(item.X + x - startX, width - item.Width), Y:clamp(item.Y + y - startY, height - item.Height)}
       : {X:Math.min(x,startX), Y:Math.min(y,startY), Width:Math.abs(x-startX), Height:Math.abs(y-startY)};
@@ -360,32 +516,40 @@ __DESIGNER_TABS__
   board.onpointerup = event => {
     if (gesture?.id !== event.pointerId) return;
     board.onpointermove(event);
-    const {item, bounds, isTarget} = gesture;
+    const {item, bounds, isTarget, size} = gesture;
     gesture = null;
-    if (item) Object.assign(item, bounds);
-    else if (bounds.Width >= 3 && bounds.Height >= 3) {
+    if (size) { resizeImage(...size); sizeCanvas(); return; }
+    if (item && ['X','Y','Width','Height'].some(key => item[key] !== bounds[key])) {
+      remember();
+      Object.assign(item, bounds);
+    }
+    else if (!item && bounds.Width >= 3 && bounds.Height >= 3) {
+      remember();
       const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2,'0')).join('');
       const number = objects.filter(region => region.IsTarget === isTarget).length + 1;
       objects.push({...bounds, Id:id, Label:(isTarget ? 'Target ' : 'Source ') + number,
         IsTarget:isTarget, CorrectSourceId:null});
       selected = id;
+      setTool('move');
     }
     render();
   };
   board.onlostpointercapture = () => { if (gesture) { gesture = null; render(); } };
 
-  for (const tab of document.querySelectorAll('[role=tab]')) {
-    tab.onclick = () => {
-      if (tab.id === mode) return;
-      showing = false;
-      selected = null;
-      mode = tab.id;
-      status.textContent = '';
-      for (const other of document.querySelectorAll('[role=tab]'))
-        other.setAttribute('aria-selected', String(other === tab));
-      render();
-    };
+  function openMode(next) {
+    showing = false;
+    selected = null;
+    placed.clear();
+    mode = next;
+    status.textContent = '';
+    for (const tab of document.querySelectorAll('[role=tab]'))
+      tab.setAttribute('aria-selected', String(tab.id === next));
+    render();
   }
+  for (const tab of document.querySelectorAll('[role=tab]'))
+    tab.onclick = () => openMode(tab.id);
+  byId('preview').onclick = () => openMode('preview');
+  byId('back-design').onclick = () => openMode('design');
   reset.onclick = () => {
     placed.clear();
     select(null);
