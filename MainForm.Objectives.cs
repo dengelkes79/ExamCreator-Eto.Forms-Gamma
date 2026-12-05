@@ -118,27 +118,6 @@ public sealed partial class MainForm
         properties.Content = Details(("Selected", "Standard Exam"), ("Exam", current.Name),
             ("Questions", current.Questions.Length.ToString()), ("Exam objectives", current.Objectives.Length.ToString()));
 
-    private Control CreateQuestionProperties(ExamDocument current, ExamNode node, JsonObject question)
-    {
-        var ids = ExamDocument.AssignedObjectives(question);
-        var assigned = current.Objectives.Where(objective => ids.Contains(ExamDocument.Value(objective, "Id")))
-            .Select(ExamDocument.ObjectiveLabel);
-        var info = Details(("Question", node.Name), ("Answer type", ExamDocument.AnswerType(question)),
-            ("Assigned objectives", string.Join(Environment.NewLine, assigned.DefaultIfEmpty("(none)"))));
-        var body = (StackLayout)info.Content;
-        body.Items.Add(ActionButton("Assign Exam Objectives…", () =>
-        {
-            AssignObjectives(current, question);
-            properties.Content = CreateQuestionProperties(current, node, question);
-        }));
-        body.Items.Add(ActionButton("Manage Sections / Objectives…", () =>
-        {
-            EditObjectiveCatalog(current);
-            properties.Content = CreateQuestionProperties(current, node, question);
-        }));
-        return info;
-    }
-
     private void EditObjectiveCatalog(ExamDocument current, JsonObject? initialSection = null, Window? owner = null)
     {
         using var dialog = new Dialog { Title = "Manage Exam Sections and Objectives", ClientSize = new Size(810, 490) };

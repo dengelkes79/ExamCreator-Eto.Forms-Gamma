@@ -431,7 +431,8 @@ public sealed partial class MainForm : Form
         if (tabs.SelectedIndex != 1 || previewLoaded) return;
         previewLoaded = true;
         candidateView.Content = selected is { Kind: "Question", Data: { } question }
-            ? CreateCandidate(question) ?? CreateChoicePreview(question) ?? Details(("Student Preview", "Interactive preview is available for choice questions and Select and Place."))
+            ? WithQuestionExhibits(question, CreateCandidate(question) ?? CreateChoicePreview(question) ??
+                Details(("Student Preview", "Interactive preview is available for choice questions and Select and Place.")))
             : Details(("Student Preview", "Select a question in Exam Explorer."));
     }
 }

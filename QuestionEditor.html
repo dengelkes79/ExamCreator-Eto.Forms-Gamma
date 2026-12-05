@@ -18,7 +18,7 @@ button{cursor:pointer}button:disabled{opacity:.5}
 .editor-grip:hover,.editor-grip:focus-visible{background:#ded1f4}
 table{border-collapse:collapse}td,th{border:1px solid #a39bb2;padding:4px 6px}img{max-width:100%}
 .choice{display:grid;grid-template-columns:20px 25px minmax(0,1fr);gap:5px;align-items:center;margin:0 0 5px}
-.rich-choice{border:1px solid #e2ddeb;padding:5px;overflow:auto}.choice-actions{display:flex;gap:6px}
+.rich-choice{border:1px solid #e2ddeb;padding:5px;overflow:auto}
 </style>
 </head>
 <body>
@@ -27,9 +27,7 @@ table{border-collapse:collapse}td,th{border:1px solid #a39bb2;padding:4px 6px}im
 <div id="stem" class="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="stem-label"></div>
 <div id="stem-grip" class="editor-grip" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="stem" aria-label="Resize question editor" aria-valuemin="90" aria-valuemax="1600" aria-valuenow="155" title="Drag vertically or use the arrow keys to resize"></div></section>
 <section id="answer-section"><h2>Available Choices</h2>
-<label>Answer type <select id="answer-type"><option value="single">Single select</option><option value="multiple">Multiple select</option></select></label>
-<div id="choices"></div><div class="choice-actions">
-<button type="button" id="add-choice">Add Choice</button><button type="button" id="remove-choice">Remove Last Choice</button></div></section>
+<div id="choices"></div></section>
 <section><h2 id="explanation-label">Explanation / Reference</h2><div class="tools" id="explanation-tools"></div>
 <div id="explanation" class="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="explanation-label"></div>
 <div id="explanation-grip" class="editor-grip" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="explanation" aria-label="Resize explanation editor" aria-valuemin="90" aria-valuemax="1600" aria-valuenow="155" title="Drag vertically or use the arrow keys to resize"></div></section>
@@ -272,17 +270,7 @@ document.addEventListener('click', e => { if (e.target.closest('a')) e.preventDe
 byId('answer-section').hidden = !initial.showChoices;
 const rows = initial.choices;
 const correct = new Set(initial.correct);
-function saveChoices() { send({choices:rows.map(row => row.text), correct:[...correct], multiple:initial.multiple}); }
-const answerType = byId('answer-type');
-answerType.value = initial.multiple ? 'multiple' : 'single';
-answerType.onchange = () => {
-  initial.multiple = answerType.value === 'multiple';
-  if (!initial.multiple && correct.size > 1) {
-    const first = Math.min(...correct);
-    correct.clear(); correct.add(first);
-  }
-  renderChoices(); saveChoices();
-};
+function saveChoices() { send({choices:rows.map(row => row.text), correct:[...correct]}); }
 function renderChoices() {
   const list = byId('choices');
   list.replaceChildren();
@@ -323,11 +311,7 @@ function renderChoices() {
     row.append(key, marker, input);
     list.append(row);
   });
-  byId('add-choice').disabled = rows.length >= 26;
-  byId('remove-choice').disabled = rows.length <= 2 || Boolean(rows.at(-1)?.rich);
 }
-byId('add-choice').onclick = () => { rows.push({text:''}); renderChoices(); saveChoices(); };
-byId('remove-choice').onclick = () => { rows.pop(); correct.delete(rows.length); renderChoices(); saveChoices(); };
 renderChoices();
 </script>
 </body>

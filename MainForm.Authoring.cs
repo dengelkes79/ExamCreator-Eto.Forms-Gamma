@@ -175,9 +175,11 @@ public sealed partial class MainForm
         body.Items.Add(Heading("Student Preview"));
         body.Items.Add(new Label { Text = ExamDocument.Value(question, "Stem"), Wrap = WrapMode.Word });
         body.Items.Add(new Label { Text = multiple ? "Select all that apply." : "Select one answer." });
-        for (int i = 0; i < choices.Count; i++)
+        var order = Enumerable.Range(0, choices.Count).ToArray();
+        if (question["Shuffle"] == null || ExamDocument.Flag(question, "Shuffle")) Random.Shared.Shuffle(order);
+        for (int i = 0; i < order.Length; i++)
         {
-            var option = new CheckBox { Text = $"{(char)('A' + i)}. {(string?)choices[i]}" };
+            var option = new CheckBox { Text = $"{(char)('A' + i)}. {(string?)choices[order[i]]}" };
             options.Add(option);
             body.Items.Add(option);
             option.CheckedChanged += (_, _) =>
@@ -193,7 +195,7 @@ public sealed partial class MainForm
             bool show = !explanation.Visible;
             explanation.Visible = show;
             result.Text = show
-                ? "Correct answer: " + string.Join(", ", key.OfType<int>().OrderBy(index => index).Select(index => (char)('A' + index)))
+                ? "Correct answer: " + string.Join(", ", Enumerable.Range(0, order.Length).Where(index => key.Contains(order[index])).Select(index => (char)('A' + index)))
                 : "";
             explanation.Text = show ? ExamDocument.Value(question, "Explanation") : "";
             reveal.Text = show ? "Hide Answer" : "Show Answer";

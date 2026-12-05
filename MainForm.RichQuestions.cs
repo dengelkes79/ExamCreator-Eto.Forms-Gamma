@@ -38,8 +38,9 @@ public sealed partial class MainForm
         using var reader = new StreamReader(stream);
         string[] choices = (question["Choices"] as JsonArray)?.Select(node => (string?)node ?? "").ToArray() ?? [];
         var packages = question["ChoiceRich"] as JsonArray;
-        bool showChoices = ExamDocument.AnswerType(question) is "Single select" or "Multiple select";
-        int count = showChoices ? (choices.Length == 0 ? 4 : Math.Max(2, choices.Length)) : 0;
+        bool showChoices = ExamDocument.HasChoiceAnswers(question);
+        int count = showChoices ? ExamDocument.ChoiceCount(question) : 0;
+        bool active = true;
         var initial = new
         {
             stem = RichFragment(ExamDocument.Value(question, "StemRich"), ExamDocument.Value(question, "Stem")),
@@ -55,9 +56,9 @@ public sealed partial class MainForm
             correct = question["Correct"] as JsonArray ?? new JsonArray()
         };
         string page = reader.ReadToEnd().Replace("/*EXAM_DATA*/ null", JsonSerializer.Serialize(initial), StringComparison.Ordinal);
-        return CreateQuestionWebView(page, payload =>
+        var browser = CreateQuestionWebView(page, payload =>
         {
-            if (exam != current || !current.Questions.Contains(question)) return;
+            if (!active || exam != current || !current.Questions.Contains(question)) return;
             if (payload.Length > 8 * 1024 * 1024)
             {
                 status.Text = "Question edit is too large to save.";
@@ -71,13 +72,7 @@ public sealed partial class MainForm
                 else if (showChoices && edit["choiceIndex"] is JsonValue index && edit["html"] is JsonValue choiceHtml)
                     current.UpdateRichChoice(question, index.GetValue<int>(), choiceHtml.GetValue<string>());
                 else if (showChoices && edit["choices"] is JsonArray answers && edit["correct"] is JsonArray correct)
-                {
-                    bool multiple = ExamDocument.Flag(edit, "multiple");
-                    bool typeChanged = multiple != ExamDocument.Flag(question, "MultipleSelect");
-                    current.UpdateQuestionChoiceRows(question, answers, correct, multiple);
-                    if (typeChanged && selected is { Data: { } data } node && data == question)
-                        properties.Content = CreateQuestionProperties(current, node, question);
-                }
+                    current.UpdateQuestionChoiceRows(question, answers, correct, ExamDocument.Flag(question, "MultipleSelect"));
                 else return;
                 previewLoaded = false;
                 candidateView.Content = null;
@@ -89,6 +84,13 @@ public sealed partial class MainForm
                 status.Text = "Question edit could not be applied: " + error.Message;
             }
         });
+        var dispose = disposeQuestionBrowser;
+        disposeQuestionBrowser = () =>
+        {
+            active = false;
+            dispose?.Invoke();
+        };
+        return browser;
     }
 
     private Control CreateQuestionWebView(string page, Action<string> onEdit)
