@@ -16,7 +16,8 @@ public sealed partial class MainForm
     {
         explorer.MouseDown += (_, args) =>
         {
-            if (args.Buttons != MouseButtons.Alternate || explorer.GetCellAt(args.Location)?.Item is not ExamNode node) return;
+            if (args.Buttons != MouseButtons.Alternate || examRoot is not { } root) return;
+            var node = explorer.GetCellAt(args.Location)?.Item as ExamNode ?? root;
             if (node.Kind != "Exam" && (node.Data is null || node.Kind is not ("Question" or "Practice Set" or "Case Study"))) return;
             explorer.SelectedItem = node;
             ShowExplorerContextMenu(node, args.Location);
@@ -81,6 +82,7 @@ public sealed partial class MainForm
         }
         else
         {
+            Add("New Practice Set...", AddPracticeSet);
             Add("Paste", () => PasteExplorerNode(node), explorerCopy != null);
         }
         menu.Show(explorer, location);
