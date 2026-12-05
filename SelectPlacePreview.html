@@ -48,6 +48,10 @@
   .resize-handle[data-corner=ne], .resize-handle[data-corner=sw] { cursor:nesw-resize; }
   #board[data-design] { touch-action: none; user-select: none; }
   #board[data-design] .source { border-color: #286bb1; }
+  .hot-region { cursor:pointer; }
+  #board[data-design] .hot-region, #board[data-hot-solution] .hot-region { border:2px solid #b6364a; }
+  #board[data-hot-solution] .hot-region[aria-pressed=true], .hot-region.correct {
+    border-color:#268043; background:#26804330; }
   #board[data-design] .target { border: 2px solid #b6364a; }
   #board[data-design] .region[aria-pressed=true] { outline: 2px solid #59419c; }
   .draft-region { position: absolute; pointer-events: none; box-sizing: border-box; border: 2px dashed #59419c; }
@@ -88,6 +92,10 @@ __DESIGNER_TABS__
   <aside id="region-panel" aria-labelledby="region-title" hidden>
     <h2 id="region-title">Source and target regions</h2>
     <p id="design-instructions"></p>
+    <div id="hot-solution" hidden>
+      <label><input id="multiple-hot-areas" type="checkbox"> Allow multiple correct areas</label>
+      <button id="clear-hot-solution" type="button">Clear solution</button>
+    </div>
     <ol id="regions" aria-label="Answer-area regions"></ol>
     <div id="canvas-settings" hidden>
       <label for="region-label">Region label</label>
@@ -111,17 +119,21 @@ __DESIGNER_TABS__
 <script>
   const question = __QUESTION_JSON__;
   const authoring = __AUTHORING__;
-  let {Width: width = 900, Height: height = 550, Background: background = '', Objects: objects = []} = question.Pbq;
+  const hotspot = question.Hotspot === true;
+  let {Width: width = 900, Height: height = 550, Background: background = '', MultipleTargets: multiple = false} = question.Pbq;
+  const regionKey = hotspot ? 'Regions' : 'Objects';
+  let objects = question.Pbq[regionKey] ?? [];
+  const hotSelections = new Set();
   const undo = [];
   const redo = [];
-  const snapshot = () => ({Width:width, Height:height, Background:background, Objects:objects.map(item => ({...item}))});
+  const snapshot = () => ({Width:width, Height:height, Background:background, [regionKey]:objects.map(item => ({...item})), ...(hotspot ? {MultipleTargets:multiple} : {})});
   const byId = id => document.getElementById(id);
   const board = byId('board');
   const status = byId('status');
   const reveal = byId('show');
   const canvas = byId('canvas');
   const stage = byId('canvas-stage');
-  const toolButtons = [...document.querySelectorAll('[data-tool]')];
+  const toolButtons = [...document.querySelectorAll(hotspot ? '[data-tool]:not([data-tool=target])' : '[data-tool]')];
   let tool = 'move';
   let zoom = null;
   const regionList = byId('regions');
@@ -138,7 +150,15 @@ __DESIGNER_TABS__
   let showing = false;
   let gesture = null;
 
-  byId('question-name').textContent = question.Name || 'Select and Place';
+  byId('question-name').textContent = question.Name || (hotspot ? 'Hotspot' : 'Select and Place');
+  if (hotspot) {
+    byId('import').textContent = 'Import image';
+    byId('reset').textContent = 'Reset selection';
+    document.querySelector('[data-tool=source]').textContent = 'Draw hot area';
+    document.querySelector('[data-tool=target]').remove();
+    document.querySelector('[data-tool=move]').textContent = 'Select / edit hot area';
+    document.querySelector('[data-tool=resize]').textContent = 'Resize background';
+  }
   byId('stem').textContent = question.Stem ?? '';
   document.body.classList.toggle('designer', authoring);
   const image = document.createElement('img');
@@ -168,7 +188,9 @@ __DESIGNER_TABS__
   }
 
   function restore(data) {
-    ({Width:width, Height:height, Background:background, Objects:objects} = data);
+    ({Width:width, Height:height, Background:background, MultipleTargets:multiple = false} = data);
+    objects = data[regionKey] ?? [];
+    hotSelections.clear();
     selected = null;
     placed.clear();
     updateCanvas();
@@ -246,6 +268,21 @@ __DESIGNER_TABS__
       setTool('move');
       restore(data);
     };
+    byId('multiple-hot-areas').onchange = event => {
+      remember();
+      multiple = event.target.checked;
+      if (!multiple) {
+        const first = objects.find(item => item.IsCorrect);
+        for (const item of objects) item.IsCorrect = item === first;
+      }
+      render();
+    };
+    byId('clear-hot-solution').onclick = () => {
+      if (!objects.some(item => item.IsCorrect)) return;
+      remember();
+      for (const item of objects) item.IsCorrect = false;
+      render();
+    };
     byId('import').onclick = () => window.eto.postMessage(objects.length ? 'placement:replace' : 'placement:import');
     byId('undo').onclick = () => { if (undo.length) { redo.push(snapshot()); restore(undo.pop()); } };
     byId('redo').onclick = () => { if (redo.length) { undo.push(snapshot()); restore(redo.pop()); } };
@@ -293,7 +330,7 @@ __DESIGNER_TABS__
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.region = item.Id;
-    button.className = 'region ' + (item.IsTarget ? 'target' : 'source');
+    button.className = 'region ' + (hotspot ? 'hot-region' : item.IsTarget ? 'target' : 'source');
     button.setAttribute('aria-label', item.Label);
     setBounds(button, item);
     board.append(button);
@@ -320,7 +357,7 @@ __DESIGNER_TABS__
     byId('design-instructions').textContent = {
       move: 'Select a region and drag it to move it. Drag a corner handle to resize.',
       resize: 'Drag an image corner to resize the image and all regions proportionally.',
-      source: 'Draw a rectangle around the content students will drag.',
+      source: hotspot ? 'Drag across the image to draw a clickable region.' : 'Draw a rectangle around the content students will drag.',
       target: 'Draw a rectangle around the destination area.'
     }[value];
   }
@@ -441,9 +478,46 @@ __DESIGNER_TABS__
     byId('redo').disabled = !redo.length;
   }
 
+  function updateHotspotButtons() {
+    for (const button of board.querySelectorAll('[data-region]')) {
+      const item = objects.find(region => region.Id === button.dataset.region);
+      const active = mode === 'solution' || showing ? !!item.IsCorrect : hotSelections.has(item.Id);
+      button.setAttribute('aria-pressed', String(active));
+      button.classList.toggle('correct', showing && active);
+      button.disabled = showing;
+    }
+  }
+
+  function renderHotspotResponses() {
+    for (const item of objects) {
+      const button = addRegion(item);
+      button.onclick = () => {
+        if (mode === 'solution') {
+          remember();
+          const wasCorrect = item.IsCorrect;
+          if (!multiple) for (const region of objects) region.IsCorrect = false;
+          item.IsCorrect = !wasCorrect;
+          updateHistory();
+        } else {
+          const wasSelected = hotSelections.has(item.Id);
+          if (!multiple) hotSelections.clear();
+          if (wasSelected) hotSelections.delete(item.Id);
+          else hotSelections.add(item.Id);
+          status.textContent = hotSelections.size + ' area(s) selected.';
+        }
+        updateHotspotButtons();
+      };
+    }
+    updateHotspotButtons();
+  }
+
   function render() {
     board.replaceChildren(image);
     board.toggleAttribute('data-design', mode === 'design');
+    board.toggleAttribute('data-hot-solution', hotspot && mode === 'solution');
+    byId('hot-solution').hidden = !hotspot || mode !== 'solution';
+    byId('multiple-hot-areas').checked = multiple;
+    regionList.hidden = hotspot && mode === 'solution';
     byId('stem').hidden = mode !== 'preview';
     byId('design-tools').hidden = !authoring || mode === 'solution';
     for (const control of byId('design-tools').children)
@@ -451,21 +525,25 @@ __DESIGNER_TABS__
     for (const control of [...toolButtons, byId('preview'), byId('apply-size')]) control.disabled = !background;
     byId('canvas-settings').hidden = mode !== 'design';
     byId('instructions').hidden = authoring && mode !== 'preview';
-    if (mode === 'solution') byId('design-instructions').textContent = 'Drag reusable sources into targets or choose their correct matches below.';
+    if (mode === 'solution') byId('design-instructions').textContent = hotspot
+      ? 'Click a hot area to toggle whether it is correct.'
+      : 'Drag reusable sources into targets or choose their correct matches below.';
     else setTool(tool);
     updateHistory();
     byId('region-panel').hidden = mode === 'preview';
     byId('workspace').classList.toggle('candidate', mode === 'preview');
-    byId('region-title').textContent = mode === 'solution' ? 'Correct source for each target' : 'Source and target regions';
+    byId('region-title').textContent = hotspot ? 'Hot areas' : mode === 'solution' ? 'Correct source for each target' : 'Source and target regions';
     document.querySelector('.actions').hidden = mode !== 'preview';
     byId('instructions').textContent = mode === 'design'
       ? 'Draw blue source rectangles and red target rectangles. Select / Move lets you drag an existing region.'
       : mode === 'solution' ? 'Drag reusable sources to their correct targets or use the lists below.'
-      : 'Drag a source to a target, or select a source and then select a target. Sources are reusable.';
+      : hotspot ? 'Click the appropriate area on the image.' : 'Drag a source to a target, or select a source and then select a target. Sources are reusable.';
     sourceButtons.clear();
     targetButtons.clear();
     if (mode === 'design') {
       for (const item of objects) addRegion(item);
+    } else if (hotspot) {
+      renderHotspotResponses();
     } else {
       for (const item of sources()) {
         const button = addRegion(item);
@@ -499,7 +577,7 @@ __DESIGNER_TABS__
         };
       }
     }
-    if (mode !== 'preview') renderRegionList();
+    if (mode === 'design' || (mode === 'solution' && !hotspot)) renderRegionList();
     select(selected);
     sizeCanvas();
     reveal.textContent = showing ? 'Hide Answer' : 'Show Answer';
@@ -577,12 +655,14 @@ __DESIGNER_TABS__
       remember();
       Object.assign(item, bounds);
     }
-    else if (!item && bounds.Width >= 3 && bounds.Height >= 3) {
+    else if (!item && bounds.Width >= (hotspot ? 10 : 3) && bounds.Height >= (hotspot ? 10 : 3)) {
       remember();
       const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2,'0')).join('');
       const number = objects.filter(region => region.IsTarget === isTarget).length + 1;
-      objects.push({...bounds, Id:id, Label:(isTarget ? 'Target ' : 'Source ') + number,
-        IsTarget:isTarget, CorrectSourceId:null});
+      objects.push(hotspot
+        ? {...bounds, Id:id, Label:'Area ' + (objects.length + 1), IsCorrect:false}
+        : {...bounds, Id:id, Label:(isTarget ? 'Target ' : 'Source ') + number,
+          IsTarget:isTarget, CorrectSourceId:null});
       selected = id;
       setTool('move');
     }
@@ -594,6 +674,7 @@ __DESIGNER_TABS__
     showing = false;
     selected = null;
     placed.clear();
+    hotSelections.clear();
     mode = next;
     status.textContent = '';
     for (const tab of document.querySelectorAll('[role=tab]'))
@@ -605,12 +686,25 @@ __DESIGNER_TABS__
   byId('preview').onclick = () => openMode('preview');
   byId('back-design').onclick = () => openMode('design');
   reset.onclick = () => {
+    if (hotspot) {
+      hotSelections.clear();
+      updateHotspotButtons();
+      status.textContent = 'Selection cleared.';
+      return;
+    }
     placed.clear();
     select(null);
     targets().forEach(drawTarget);
     status.textContent = 'Placements cleared.';
   };
   check.onclick = () => {
+    if (hotspot) {
+      const correct = objects.filter(item => item.IsCorrect);
+      status.textContent = !correct.length ? 'The answer key is incomplete.' :
+        correct.length === hotSelections.size && correct.every(item => hotSelections.has(item.Id))
+          ? 'Correct.' : 'The selected areas do not match the solution.';
+      return;
+    }
     const key = targets();
     if (!key.length || key.some(target => !sources().some(source => source.Id === target.CorrectSourceId))) {
       status.textContent = 'The answer key is incomplete.';
@@ -623,7 +717,7 @@ __DESIGNER_TABS__
     showing = !showing;
     selected = null;
     render();
-    status.textContent = showing ? 'Showing the authored solution.' : 'Your placements restored.';
+    status.textContent = showing ? 'Showing the authored solution.' : hotspot ? 'Your selection restored.' : 'Your placements restored.';
   };
   if (authoring) byId('design').click();
   else render();

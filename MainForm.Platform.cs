@@ -4,11 +4,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Eto.Drawing;
 using Eto.Forms;
+using System.Threading.Tasks;
 #if ETO_WPF
 using System.Windows.Interop;
 using CertExamStudio_V2._0;
-#else
-using System.Threading.Tasks;
 #endif
 
 namespace ExamCreator_Eto.Forms;
@@ -21,6 +20,13 @@ public sealed partial class MainForm
 
     private Control? CreateCandidate(JsonObject question)
     {
+        if (ExamDocument.Flag(question, "IsHotArea") && question["HotArea"] is JsonObject hotArea &&
+            !string.IsNullOrEmpty(ExamDocument.Value(hotArea, "Background")))
+        {
+            var browser = CreateHtmlView(BuildPlacementPage(question, hotArea, authoring: false), null, out var dispose);
+            disposeStudentPreview = dispose;
+            return browser;
+        }
         if (!CanPreviewPlacement(question)) return null;
 #if ETO_WPF
         var data = question["Pbq"]!.Deserialize<SelectPlaceData>()!;
@@ -37,15 +43,20 @@ public sealed partial class MainForm
 
     private Button? CreateDesignerButton(JsonObject question)
     {
-        if (!ExamDocument.Flag(question, "IsSelectPlace")) return null;
-        var edit = new Button { Text = "Open Select and Place Designer..." };
+        bool hotspot = ExamDocument.Flag(question, "IsHotArea");
+        if (!hotspot && !ExamDocument.Flag(question, "IsSelectPlace")) return null;
+        var edit = new Button { Text = hotspot ? "Open Hot Area PBQ Designer..." : "Open Select and Place Designer..." };
         edit.Click += (_, _) => OpenPlacementDesigner(question);
         return edit;
     }
 
     private void ApplyPlacement(JsonObject question, JsonObject placement)
     {
-        if (exam?.UpdatePlacement(question, placement) != true) return;
+        if (exam is not { } current) return;
+        bool updated = ExamDocument.Flag(question, "IsHotArea")
+            ? current.UpdateHotArea(question, placement)
+            : current.UpdatePlacement(question, placement);
+        if (!updated) return;
         InvalidateQuestionPreview();
         RefreshExamTitle();
         status.Text = "PBQ changes applied. Save the exam to keep them.";
@@ -53,18 +64,34 @@ public sealed partial class MainForm
 
     private void OpenPlacementDesigner(JsonObject question)
     {
+        bool hotspot = ExamDocument.Flag(question, "IsHotArea");
 #if ETO_WPF
-        var editor = new SelectPlaceEditor(question["Pbq"]?.Deserialize<SelectPlaceData>());
-        new WindowInteropHelper(editor).Owner = NativeHandle;
-        if (editor.ShowDialog() != true) return;
-        try { ApplyPlacement(question, JsonSerializer.SerializeToNode(editor.Result)!.AsObject()); }
+        try
+        {
+            var editor = hotspot
+                ? (System.Windows.Window)new HotAreaEditor(question["HotArea"]?.Deserialize<HotAreaData>())
+                : new SelectPlaceEditor(question["Pbq"]?.Deserialize<SelectPlaceData>());
+            new WindowInteropHelper(editor).Owner = NativeHandle;
+            if (editor.ShowDialog() != true) return;
+            var result = editor is HotAreaEditor hotArea
+                ? JsonSerializer.SerializeToNode(hotArea.Result)
+                : JsonSerializer.SerializeToNode(((SelectPlaceEditor)editor).Result);
+            ApplyPlacement(question, result!.AsObject());
+        }
         catch (Exception error) { MessageBox.Show(this, error.Message, "Could not apply PBQ changes"); }
 #else
-        var placement = question["Pbq"] as JsonObject ?? new JsonObject();
+        OpenWebPlacementDesigner(question, hotspot);
+#endif
+    }
+
+#if !ETO_WPF
+    private void OpenWebPlacementDesigner(JsonObject question, bool hotspot)
+    {
+        var placement = question[hotspot ? "HotArea" : "Pbq"] as JsonObject ?? new JsonObject();
 
         using var editor = new Dialog
         {
-            Title = "Select and Place — PBQ Designer",
+            Title = hotspot ? "Hotspot / Hot Area — PBQ Designer" : "Select and Place — PBQ Designer",
             ClientSize = new Size(1240, 790),
             MinimumSize = new Size(660, 450)
         };
@@ -95,7 +122,7 @@ public sealed partial class MainForm
             else if (pending is null && message.Message is "placement:import" or "placement:replace")
             {
                 if (message.Message == "placement:replace" &&
-                    MessageBox.Show(editor, "Clear existing source and target regions for the new background?",
+                    MessageBox.Show(editor, "Clear existing regions for the new background?",
                         "Replace background", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
                 if (ChoosePlacementBackground(editor) is { } background)
                 {
@@ -135,13 +162,11 @@ public sealed partial class MainForm
         };
         editor.Shown += (_, _) => LoadPlacementPage(view, question, placement, authoring: true);
         editor.ShowModal(this);
-#endif
     }
 
-#if !ETO_WPF
     private JsonObject? ChoosePlacementBackground(Window owner)
     {
-        using var picker = new OpenFileDialog { Title = "Choose Select and Place Background" };
+        using var picker = new OpenFileDialog { Title = "Choose Background Image" };
         picker.Filters.Add(new FileFilter("Images", ".png", ".jpg", ".jpeg", ".gif", ".bmp"));
         if (picker.ShowDialog(owner) != DialogResult.Ok) return null;
 
@@ -172,25 +197,28 @@ public sealed partial class MainForm
     }
 
     private static void LoadPlacementPage(WebView view, JsonObject question, JsonObject placement, bool authoring)
+        => view.LoadHtml(BuildPlacementPage(question, placement, authoring), new Uri("about:blank"));
+#endif
+
+    private static string BuildPlacementPage(JsonObject question, JsonObject placement, bool authoring)
     {
         using var stream = typeof(MainForm).Assembly.GetManifestResourceStream("SelectPlacePreview.html")!;
         using var reader = new StreamReader(stream);
         const string designerTabs = """
-            <nav id="tabs" role="tablist" aria-label="Select and Place Designer">
+            <nav id="tabs" role="tablist" aria-label="PBQ Designer">
               <button id="design" type="button" role="tab" aria-selected="false">1. Question Design</button>
               <button id="solution" type="button" role="tab" aria-selected="false">2. Solution</button>
             </nav>
             """;
-        string html = reader.ReadToEnd()
+        return reader.ReadToEnd()
             .Replace("__DESIGNER_TABS__", authoring ? designerTabs : "")
             .Replace("__AUTHORING__", authoring ? "true" : "false")
             .Replace("__QUESTION_JSON__", JsonSerializer.Serialize(new
             {
                 Name = ExamDocument.Value(question, "Name"),
                 Stem = ExamDocument.Value(question, "Stem"),
+                Hotspot = ExamDocument.Flag(question, "IsHotArea"),
                 Pbq = placement
             }));
-        view.LoadHtml(html, new Uri("about:blank"));
     }
-#endif
 }

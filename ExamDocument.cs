@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ExamCreator_Eto.Forms;
 
-internal enum NewQuestionType { SingleChoice, MultipleChoice, SelectAndPlace }
+internal enum NewQuestionType { SingleChoice, MultipleChoice, SelectAndPlace, Hotspot }
 
 internal sealed partial class ExamDocument
 {
@@ -108,6 +108,7 @@ internal sealed partial class ExamDocument
         string? target = sets.Any(set => Value(set, "Id") == setId) ? setId : sets.FirstOrDefault()?["Id"]?.GetValue<string>();
         var question = CreateChoiceDraft($"Question {index}", target, type == NewQuestionType.MultipleChoice);
         if (type == NewQuestionType.SelectAndPlace) question["IsSelectPlace"] = true;
+        if (type == NewQuestionType.Hotspot) question["IsHotArea"] = true;
         if (!string.IsNullOrEmpty(caseId) && Entries("CaseStudies").Any(study => Value(study, "Id") == caseId))
             question["CaseStudyId"] = caseId;
         document["Questions"]!.AsArray().Add(question);
@@ -172,6 +173,41 @@ internal sealed partial class ExamDocument
             updated[key] = placement[key]?.DeepClone();
         if (JsonNode.DeepEquals(question["Pbq"], updated)) return false;
         question["Pbq"] = updated;
+        IsDirty = true;
+        return true;
+    }
+
+    internal bool UpdateHotArea(JsonObject question, JsonObject data)
+    {
+        if (!Flag(question, "IsHotArea") || !Questions.Contains(question))
+            throw new InvalidDataException("Select a Hotspot question from this exam.");
+
+        double width = Number(data, "Width"), height = Number(data, "Height");
+        if (string.IsNullOrEmpty(Value(data, "Background")) || !double.IsFinite(width) ||
+            !double.IsFinite(height) || width <= 0 || height <= 0 || data["Regions"] is not JsonArray regions)
+            throw new InvalidDataException("A background image and valid canvas dimensions are required.");
+
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        int correct = 0;
+        foreach (var entry in regions)
+        {
+            if (entry is not JsonObject region || Value(region, "Id") is not { Length: > 0 } id || !ids.Add(id))
+                throw new InvalidDataException("Each hot area must have a unique ID.");
+            double x = Number(region, "X"), y = Number(region, "Y");
+            double w = Number(region, "Width"), h = Number(region, "Height");
+            if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(w) || !double.IsFinite(h) ||
+                x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width + .001 || y + h > height + .001)
+                throw new InvalidDataException("Every hot area must fit inside the image.");
+            if (Flag(region, "IsCorrect")) correct++;
+        }
+        if (!Flag(data, "MultipleTargets") && correct > 1)
+            throw new InvalidDataException("Allow multiple correct areas or select one correct area.");
+
+        var updated = question["HotArea"]?.DeepClone().AsObject() ?? new JsonObject();
+        foreach (string key in new[] { "Background", "Width", "Height", "Regions", "MultipleTargets" })
+            updated[key] = data[key]?.DeepClone();
+        if (JsonNode.DeepEquals(question["HotArea"], updated)) return false;
+        question["HotArea"] = updated;
         IsDirty = true;
         return true;
     }

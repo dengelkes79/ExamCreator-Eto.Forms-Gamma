@@ -13,10 +13,8 @@
   <ItemGroup Condition="'$(BuildPlatform)' != 'Wpf'">
     <Compile Remove="Platforms/Wpf/**/*.cs" />
   </ItemGroup>
-  <ItemGroup Condition="'$(BuildPlatform)' == 'Gtk'">
-    <EmbeddedResource Include="SelectPlacePreview.html" LogicalName="SelectPlacePreview.html" />
-  </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="SelectPlacePreview.html" LogicalName="SelectPlacePreview.html" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.13" />
     <PackageReference Include="HtmlAgilityPack" Version="1.13.1" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3856.49" Condition="'$(BuildPlatform)' == 'Wpf'" />
