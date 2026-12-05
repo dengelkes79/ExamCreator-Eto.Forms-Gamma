@@ -10,8 +10,11 @@ h2{font-size:17px;color:#30206e;margin:0 0 7px}
 .tools{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:5px;background:#e9e1f9}
 button,select,input[type=text]{font:inherit;color:inherit;background:white;border:1px solid #b7afc6;border-radius:4px;padding:4px 7px}
 button{cursor:pointer}button:disabled{opacity:.5}
-.editor{border:1px solid #b7afc6;min-height:115px;height:155px;resize:vertical;overflow:auto;padding:8px}
+.editor{border:1px solid #b7afc6;box-sizing:border-box;min-height:90px;height:155px;overflow:auto;padding:8px}
 .editor p{margin:0 0 .55em}.editor:focus{outline:2px solid #408e85;outline-offset:-1px}
+.editor-grip{display:grid;place-items:center;height:12px;border:1px solid #b7afc6;border-top:0;background:#e9e1f9;cursor:ns-resize;touch-action:none;user-select:none}
+.editor-grip::after{content:"";width:32px;height:3px;border-block:1px solid #695b86}
+.editor-grip:hover,.editor-grip:focus-visible{background:#ded1f4}
 table{border-collapse:collapse}td,th{border:1px solid #a39bb2;padding:4px 6px}img{max-width:100%}
 .choice{display:grid;grid-template-columns:20px 25px minmax(0,1fr);gap:5px;align-items:center;margin:0 0 5px}
 .rich-choice{border:1px solid #e2ddeb;padding:5px;overflow:auto}.choice-actions{display:flex;gap:6px}
@@ -20,13 +23,15 @@ table{border-collapse:collapse}td,th{border:1px solid #a39bb2;padding:4px 6px}im
 <body>
 <main>
 <section><h2 id="stem-label">Question</h2><div class="tools" id="stem-tools"></div>
-<div id="stem" class="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="stem-label"></div></section>
+<div id="stem" class="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="stem-label"></div>
+<div id="stem-grip" class="editor-grip" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="stem" aria-label="Resize question editor" aria-valuemin="90" aria-valuemax="1600" aria-valuenow="155" title="Drag vertically or use the arrow keys to resize"></div></section>
 <section id="answer-section"><h2>Available Choices</h2>
 <label>Answer type <select id="answer-type"><option value="single">Single select</option><option value="multiple">Multiple select</option></select></label>
 <div id="choices"></div><div class="choice-actions">
 <button type="button" id="add-choice">Add Choice</button><button type="button" id="remove-choice">Remove Last Choice</button></div></section>
 <section><h2 id="explanation-label">Explanation / Reference</h2><div class="tools" id="explanation-tools"></div>
-<div id="explanation" class="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="explanation-label"></div></section>
+<div id="explanation" class="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="explanation-label"></div>
+<div id="explanation-grip" class="editor-grip" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="explanation" aria-label="Resize explanation editor" aria-valuemin="90" aria-valuemax="1600" aria-valuenow="155" title="Drag vertically or use the arrow keys to resize"></div></section>
 </main>
 <script nonce="exam-editor">
 const initial = /*EXAM_DATA*/ null;
@@ -43,6 +48,35 @@ function pasteFragment(html) {
   const output = document.createElement('div');
   const allowed = new Set('a b blockquote br caption div em font h1 h2 h3 i img li ol p s section span strong sub sup table tbody td th thead tr u ul'.split(' '));
   const styles = 'background-color border-bottom-color border-bottom-style border-bottom-width border-left-color border-left-style border-left-width border-right-color border-right-style border-right-width border-top-color border-top-style border-top-width color font-family font-size font-style font-weight text-align text-decoration vertical-align width'.split(' ');
+  // Word and other editors often keep their font declarations in clipboard CSS classes.
+  // Parse declarations without attaching the clipboard stylesheet to this document.
+  const rules = [];
+  if (typeof CSSStyleSheet === 'function' && typeof CSSStyleSheet.prototype.replaceSync === 'function') {
+    for (const style of input.content.querySelectorAll('style')) {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(style.textContent);
+      for (const rule of sheet.cssRules) {
+        if (rule.type === CSSRule.STYLE_RULE) rules.push(rule);
+      }
+    }
+  }
+  function copyStyles(source, target) {
+    const matching = rules.filter(rule => {
+      try { return source.matches(rule.selectorText); } catch { return false; }
+    });
+    for (const key of styles) {
+      let value = '', important = false;
+      for (const declaration of [...matching.map(rule => rule.style), source.style]) {
+        const candidate = declaration?.getPropertyValue(key);
+        const priority = declaration?.getPropertyPriority(key) === 'important';
+        if (candidate && (!important || priority) && !/url\s*\(/i.test(candidate)) {
+          value = candidate;
+          important = priority;
+        }
+      }
+      if (value) target.style.setProperty(key, value);
+    }
+  }
   function append(source, target, depth) {
     if (depth > 64) return;
     for (const child of source.childNodes) {
@@ -50,8 +84,9 @@ function pasteFragment(html) {
       if (child.nodeType !== Node.ELEMENT_NODE) continue;
       const tag = child.localName;
       if (['script','style','iframe','object','svg','xml','head'].includes(tag)) continue;
-      if (!allowed.has(tag)) { append(child, target, depth + 1); continue; }
-      const safe = document.createElement(tag);
+      const safe = document.createElement(allowed.has(tag) ? tag : 'span');
+      copyStyles(child, safe);
+      if (!allowed.has(tag) && !safe.style.length) { append(child, target, depth + 1); continue; }
       for (const key of ['colspan','rowspan','width','start','size','face','color','alt']) {
         if (child.hasAttribute(key)) safe.setAttribute(key, child.getAttribute(key));
       }
@@ -59,10 +94,6 @@ function pasteFragment(html) {
       if (tag === 'a' && /^https?:\/\//i.test(href)) safe.setAttribute('href', href);
       const src = child.getAttribute('src') || '';
       if (tag === 'img' && /^data:image\/(png|jpeg|gif|bmp);base64,[a-z0-9+/=]+$/i.test(src)) safe.setAttribute('src', src);
-      for (const key of styles) {
-        const value = child.style.getPropertyValue(key);
-        if (value && !/url\s*\(/i.test(value)) safe.style.setProperty(key, value);
-      }
       append(child, safe, depth + 1);
       target.append(safe);
     }
@@ -81,9 +112,40 @@ function wirePaste(editor) {
   });
 }
 
+function wireResize(editor, grip) {
+  const min = Number(grip.getAttribute('aria-valuemin'));
+  const max = Number(grip.getAttribute('aria-valuemax'));
+  let drag = null;
+  function resize(height) {
+    const size = Math.max(min, Math.min(max, Math.round(height)));
+    editor.style.height = size + 'px';
+    grip.setAttribute('aria-valuenow', String(size));
+  }
+  grip.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || drag) return;
+    grip.setPointerCapture(event.pointerId);
+    drag = {id:event.pointerId, offset:event.clientY - editor.getBoundingClientRect().bottom};
+    event.preventDefault();
+  });
+  grip.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId) return;
+    resize(event.clientY - editor.getBoundingClientRect().top - drag.offset);
+  });
+  grip.addEventListener('lostpointercapture', () => { drag = null; });
+  grip.addEventListener('keydown', event => {
+    if (!['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
+    event.preventDefault();
+    const height = editor.getBoundingClientRect().height;
+    if (event.key === 'Home') resize(min);
+    else if (event.key === 'End') resize(max);
+    else resize(height + (event.key === 'ArrowDown' ? 20 : -20));
+  });
+}
+
 function wireEditor(id, field, html) {
   const editor = byId(id), tools = byId(id + '-tools');
   editor.innerHTML = html;
+  wireResize(editor, byId(id + '-grip'));
   const commit = () => send({field, html: editor.innerHTML});
   let range = null;
   function remember() {

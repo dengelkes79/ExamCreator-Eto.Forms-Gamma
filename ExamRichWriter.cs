@@ -226,7 +226,16 @@ internal sealed class ExamRichWriter
             .Split(',')[0].Trim().Trim('\'', '"');
         if (font.Length is > 0 and < 100 && font.All(c => char.IsLetterOrDigit(c) || c is ' ' or '-'))
             Assign("FontFamily", font);
-        Assign("FontSize", Length(styles.GetValueOrDefault("font-size"), 250));
+        string? size = Length(styles.GetValueOrDefault("font-size"), 250);
+        if (size == null && node.Name == "font")
+        {
+            size = node.GetAttributeValue("size", "").Trim() switch
+            {
+                "1" => "10", "2" => "13", "3" => "16", "4" => "18",
+                "5" => "24", "6" => "32", "7" => "48", _ => null
+            };
+        }
+        Assign("FontSize", size);
         Assign("Foreground", Color(styles.GetValueOrDefault("color") ?? node.GetAttributeValue("color", "")));
         Assign("Background", Color(styles.GetValueOrDefault("background-color")));
         string? weight = styles.GetValueOrDefault("font-weight");
@@ -264,6 +273,12 @@ internal sealed class ExamRichWriter
         if (value is { Length: 7 } && value[0] == '#' && value[1..].All(Uri.IsHexDigit)) return value;
         if (value is { Length: 4 } && value[0] == '#' && value[1..].All(Uri.IsHexDigit))
             return "#" + string.Concat(value[1..].Select(c => new string(c, 2)));
+        if (value.All(char.IsLetter))
+        {
+            var named = System.Drawing.Color.FromName(value);
+            return named.IsKnownColor && !named.IsSystemColor && named.A == 255
+                ? $"#{named.R:X2}{named.G:X2}{named.B:X2}" : null;
+        }
         if (!value.StartsWith("rgb(", StringComparison.OrdinalIgnoreCase) || !value.EndsWith(')')) return null;
         var parts = value[4..^1].Split(',');
         if (parts.Length != 3 || parts.Any(part => !byte.TryParse(part, out _))) return null;
