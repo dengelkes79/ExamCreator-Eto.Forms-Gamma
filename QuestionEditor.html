@@ -9,6 +9,7 @@ body{margin:0;padding:14px} main{display:flex;flex-direction:column;gap:14px}
 h2{font-size:17px;color:#30206e;margin:0 0 7px}
 .tools{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:5px;background:#e9e1f9}
 button,select,input[type=text]{font:inherit;color:inherit;background:white;border:1px solid #b7afc6;border-radius:4px;padding:4px 7px}
+.color-swatch{width:16px;height:16px;border:1px solid #695b86;border-radius:3px}
 button{cursor:pointer}button:disabled{opacity:.5}
 .editor{border:1px solid #b7afc6;box-sizing:border-box;min-height:90px;height:155px;overflow:auto;padding:8px}
 .editor p{margin:0 0 .55em}.editor:focus{outline:2px solid #408e85;outline-offset:-1px}
@@ -36,6 +37,12 @@ table{border-collapse:collapse}td,th{border:1px solid #a39bb2;padding:4px 6px}im
 <script nonce="exam-editor">
 const initial = /*EXAM_DATA*/ null;
 const byId = id => document.getElementById(id);
+const colorPalette = [
+  ['Black','#000000'], ['Dark Blue','#1e3a8a'], ['Blue','#2563eb'],
+  ['Red','#dc2626'], ['Green','#15803d'], ['Purple','#7e22ce'], ['Gray','#64748b']
+];
+const colorNames = new Map(colorPalette.map(([name, color]) => [color, name]));
+const points = pixels => Number((pixels * .75).toFixed(2)) + ' pt';
 function send(value) {
   const message = JSON.stringify(value);
   if (window.chrome?.webview) window.chrome.webview.postMessage(message);
@@ -149,12 +156,16 @@ function wireEditor(id, field, html) {
   const commit = () => send({field, html: editor.innerHTML});
   let range = null;
   const readouts = new Map();
+  const colorSwatch = document.createElement('span');
+  colorSwatch.className = 'color-swatch';
+  colorSwatch.setAttribute('aria-hidden', 'true');
+  colorSwatch.hidden = true;
   function formattingAt(node) {
     const style = getComputedStyle(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement);
     const rgb = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(style.color);
     return {
       fontName: style.fontFamily.split(',')[0].trim().replace(/^["']|["']$/g, ''),
-      fontSize: style.fontSize,
+      fontSize: points(parseFloat(style.fontSize)),
       foreColor: rgb ? '#' + rgb.slice(1).map(value => Number(value).toString(16).padStart(2, '0')).join('') : style.color
     };
   }
@@ -178,6 +189,11 @@ function wireEditor(id, field, html) {
       }
     }
     values ??= formattingAt(selection.focusNode);
+    const color = values.foreColor;
+    const mixedColor = color === 'Mixed';
+    values.foreColor = mixedColor ? 'Mixed' : colorNames.get(color) ?? 'Custom color';
+    colorSwatch.hidden = mixedColor;
+    colorSwatch.style.backgroundColor = mixedColor ? '' : color;
     for (const [key, option] of readouts) {
       if (option.text !== values[key]) option.text = values[key];
     }
@@ -221,8 +237,9 @@ function wireEditor(id, field, html) {
     tools.append(control);
   }
   select('Font', ['Segoe UI','Arial','Calibri','Consolas','Georgia','Verdana'].map(x => [x,x]), 'fontName');
-  select('Size', [10,13,16,18,24,32,48].map((x,i) => [x,i+1]), 'fontSize');
-  select('Color', [['Black','#000000'],['Blue','#2563eb'],['Green','#15803d'],['Red','#dc2626'],['Purple','#7e22ce']], 'foreColor');
+  select('Size', [10,13,16,18,24,32,48].map((pixels, index) => [points(pixels), index + 1]), 'fontSize');
+  select('Color', colorPalette, 'foreColor');
+  tools.append(colorSwatch);
   for (const [label,title,command] of [
     ['B','Bold','bold'],['I','Italic','italic'],['U','Underline','underline'],['•','Bulleted list','insertUnorderedList'],
     ['1.','Numbered list','insertOrderedList'],['L','Align left','justifyLeft'],['C','Align center','justifyCenter'],
