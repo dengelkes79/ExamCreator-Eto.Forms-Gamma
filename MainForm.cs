@@ -85,7 +85,7 @@ public sealed partial class MainForm : Form
         welcome = CreateWelcome(create);
         explorerHost.Content = CreateExplorer();
 
-        explorer.Columns.Add(new GridColumn { DataCell = new TextBoxCell(0), AutoSize = true });
+        explorer.Columns.Add(new GridColumn { DataCell = new TextBoxCell(0), AutoSize = true, Expand = true });
         ConfigureExplorerContextMenu();
         explorer.SelectedItemChanged += (_, _) => ShowSelection(explorer.SelectedItem as ExamNode);
         explorer.CellDoubleClick += (_, args) =>
