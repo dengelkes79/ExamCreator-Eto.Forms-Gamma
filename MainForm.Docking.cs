@@ -44,7 +44,21 @@ public sealed partial class MainForm
         {
             Items =
             {
-                new SubMenuItem { Text = "&File", Items = { create, open, saveExam, saveAs, saveCopy, autoSave, printExam, closeExam, exit } },
+                new SubMenuItem
+                {
+                    Text = "&File",
+                    Items =
+                    {
+                        create, open, closeExam,
+                        new SeparatorMenuItem(),
+                        saveExam, saveAs, saveCopy,
+                        new SubMenuItem { Text = "Auto Save", Items = { autoSave, autoSaveInterval } },
+                        new SeparatorMenuItem(),
+                        printExam,
+                        new SeparatorMenuItem(),
+                        exit
+                    }
+                },
                 new SubMenuItem { Text = "&View", Items = { preview, showExplorer, showProperties, reset } },
                 new SubMenuItem { Text = "E&xam", Items = { addCase, deleteCase } },
                 new SubMenuItem { Text = "&Question", Items = { addChoice } },

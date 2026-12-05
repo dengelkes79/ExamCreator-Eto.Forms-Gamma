@@ -10,7 +10,8 @@ public sealed partial class MainForm
 {
     private readonly Command saveExam = new() { MenuText = "Save", Enabled = false };
     private readonly Command saveAs = new() { MenuText = "Save As…", Enabled = false };
-    private readonly CheckCommand autoSave = new() { MenuText = "Auto Save" };
+    private readonly CheckCommand autoSave = new() { MenuText = "Enabled" };
+    private readonly Command autoSaveInterval = new() { MenuText = "Interval…" };
     private readonly UITimer autoSaveTimer = new();
     private int autoSaveMinutes = 5;
     private bool autoSaveEnabled;
@@ -33,6 +34,7 @@ public sealed partial class MainForm
         saveCopy.Executed += (_, _) => SaveExamCopy();
         printExam.Executed += (_, _) => PrintExam();
         autoSave.Executed += (_, _) => ToggleAutoSave();
+        autoSaveInterval.Executed += (_, _) => ChooseAutoSaveInterval();
         autoSaveTimer.Elapsed += (_, _) => TryAutoSave();
         Closed += (_, _) =>
         {
@@ -117,25 +119,45 @@ public sealed partial class MainForm
         }
 
         autoSave.Checked = false;
-        using var dialog = new Dialog { Title = "Auto Save Interval", ClientSize = new Size(365, 130) };
-        var interval = new NumericStepper { MinValue = 1, MaxValue = 30, DecimalPlaces = 0, Value = autoSaveMinutes };
-        var enable = ActionButton("Enable Auto Save", () =>
+        ChooseAutoSaveInterval(enableOnConfirm: true);
+    }
+
+    private void ChooseAutoSaveInterval(bool enableOnConfirm = false)
+    {
+        using var dialog = new Dialog
         {
-            autoSaveMinutes = (int)interval.Value;
-            autoSaveEnabled = true;
-            dialog.Close();
+            Title = "Auto Save Interval", ClientSize = new Size(365, 140), Resizable = false
+        };
+        var interval = new Slider
+        {
+            MinValue = 1, MaxValue = 30, Value = autoSaveMinutes,
+            TickFrequency = 1, SnapToTick = true
+        };
+        var minutes = Heading($"Minutes: {interval.Value}");
+        interval.ValueChanged += (_, _) => minutes.Text = $"Minutes: {interval.Value}";
+        var ok = ActionButton("OK", () =>
+        {
+            autoSaveMinutes = interval.Value;
+            autoSaveEnabled |= enableOnConfirm;
             ConfigureAutoSaveTimer();
             RememberAutoSave();
-            status.Text = exam is { Path: null } ? "Auto Save is waiting for the first Save As."
-                : $"Auto Save enabled every {autoSaveMinutes} minute(s).";
+            status.Text = !autoSaveEnabled ? $"Auto Save interval set to {autoSaveMinutes} minute(s)." :
+                exam is { Path: null } ? "Auto Save is waiting for the first Save As." :
+                $"Auto Save enabled every {autoSaveMinutes} minute(s).";
+            dialog.Close();
         });
         var cancel = ActionButton("Cancel", dialog.Close);
-        dialog.DefaultButton = enable;
+        dialog.DefaultButton = ok;
         dialog.AbortButton = cancel;
-        dialog.Content = new StackLayout
+        dialog.Content = new TableLayout
         {
-            Padding = 14, Spacing = 8, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Items = { Heading("Save interval in minutes"), interval, ButtonRow(enable, cancel) }
+            Padding = 14, Spacing = new Size(0, 8),
+            Rows =
+            {
+                new TableRow(minutes),
+                new TableRow(new TableCell(interval, true)) { ScaleHeight = true },
+                new TableRow(new TableCell(null, true), ok, cancel)
+            }
         };
         dialog.ShowModal(this);
     }
