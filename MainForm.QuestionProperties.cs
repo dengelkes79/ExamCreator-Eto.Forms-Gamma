@@ -217,17 +217,28 @@ public sealed partial class MainForm
         LoadPreview();
     }
 
-    private Control WithQuestionExhibits(JsonObject question, Control preview)
+    private Control WithStudentPreviewActions(JsonObject question, Control preview)
     {
+        var reset = ActionButton("Reset Question", InvalidateQuestionPreview);
         var exhibits = ExamDocument.QuestionExhibits(question);
-        if (exhibits.Length == 0) return preview;
-        var buttons = new StackLayout { Padding = 8, Spacing = 6, Orientation = Orientation.Horizontal };
-        buttons.Items.Add(Heading("Exhibits"));
-        foreach (var exhibit in exhibits)
-            buttons.Items.Add(ActionButton(ExamDocument.Value(exhibit, "Name", "Exhibit"), () => ViewQuestionExhibit(exhibit, this)));
+        Control? exhibitList = null;
+        if (exhibits.Length > 0)
+        {
+            var buttons = new StackLayout { Spacing = 6, Orientation = Orientation.Horizontal,
+                VerticalContentAlignment = VerticalAlignment.Center };
+            buttons.Items.Add(Heading("Exhibits"));
+            foreach (var exhibit in exhibits)
+                buttons.Items.Add(ActionButton(ExamDocument.Value(exhibit, "Name", "Exhibit"), () => ViewQuestionExhibit(exhibit, this)));
+            exhibitList = new Scrollable { Content = buttons, Border = BorderType.None, Height = 42 };
+        }
+        var actions = new TableLayout
+        {
+            Padding = new Padding(8, 4), Spacing = new Size(8, 0),
+            Rows = { new TableRow(reset, new TableCell(exhibitList, true)) }
+        };
         return new TableLayout
         {
-            Rows = { new TableRow(new Scrollable { Content = buttons, Height = 45 }),
+            Rows = { new TableRow(new TableCell(actions, true)),
                 new TableRow(new TableCell(preview, true)) { ScaleHeight = true } }
         };
     }

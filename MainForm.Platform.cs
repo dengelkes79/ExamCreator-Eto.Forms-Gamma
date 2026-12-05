@@ -24,9 +24,12 @@ public sealed partial class MainForm
         if (!CanPreviewPlacement(question)) return null;
 #if ETO_WPF
         var data = question["Pbq"]!.Deserialize<SelectPlaceData>()!;
-        return new NativeControlHost(new SelectPlacePlacementView(data, authoring: false));
+        var preview = new NativeControlHost(new SelectPlacePlacementView(data, authoring: false));
+        disposeStudentPreview = preview.Dispose;
+        return preview;
 #else
         var preview = new WebView();
+        disposeStudentPreview = preview.Dispose;
         LoadPlacementPage(preview, question, authoring: false);
         return preview;
 #endif
