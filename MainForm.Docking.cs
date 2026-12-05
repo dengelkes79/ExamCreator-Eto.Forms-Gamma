@@ -8,6 +8,8 @@ public sealed partial class MainForm
 {
     private const int DefaultExplorerHeight = 400;
     private const int DefaultSidebarWidth = 270;
+    private const int DockDividerWidth = 10;
+    private static readonly Color DockDividerColor = Color.FromRgb(0xd6cde8);
     private const string DockDragFormat = "application/x-certexam-dock-item";
     private bool closingWorkspace;
 
@@ -56,11 +58,14 @@ public sealed partial class MainForm
         var centerRight = new Splitter
         {
             Orientation = Orientation.Horizontal, FixedPanel = SplitterFixedPanel.Panel2,
+            RelativePosition = DefaultSidebarWidth,
+            SplitterWidth = DockDividerWidth, BackgroundColor = DockDividerColor,
             Panel1MinimumSize = 250, Panel2MinimumSize = 160
         };
         var workspace = new Splitter
         {
             Orientation = Orientation.Horizontal, FixedPanel = SplitterFixedPanel.Panel1,
+            SplitterWidth = DockDividerWidth, BackgroundColor = DockDividerColor,
             Panel1MinimumSize = 160, Panel2MinimumSize = 250
         };
         var center = new Panel { Content = editorHost };
@@ -120,12 +125,11 @@ public sealed partial class MainForm
             {
                 if (hasRight)
                 {
-                    int width = editorHost.Width;
                     center.Content = null;
                     centerRight.Panel1 = editorHost;
                     centerRight.Panel2 = right;
                     center.Content = centerRight;
-                    centerRight.Position = Math.Max(250, width - DefaultSidebarWidth);
+                    centerRight.RelativePosition = DefaultSidebarWidth;
                 }
                 else
                 {
@@ -282,7 +286,7 @@ public sealed partial class MainForm
         {
             foreach (var item in items) Place(item, item.Home, default);
             workspace.Position = DefaultSidebarWidth;
-            left.Position = DefaultExplorerHeight;
+            left.Position = right.Position = DefaultExplorerHeight;
             Focus();
         };
         void ResetShortcut(object? sender, KeyEventArgs args)
@@ -339,6 +343,7 @@ public sealed partial class MainForm
     private static Splitter CreateSidebar() => new()
     {
         Orientation = Orientation.Vertical, Position = DefaultExplorerHeight,
+        SplitterWidth = DockDividerWidth, BackgroundColor = DockDividerColor,
         Panel1MinimumSize = 130, Panel2MinimumSize = 110
     };
 }
