@@ -73,11 +73,33 @@ public sealed partial class MainForm
             }
         }
 
+        object? matrix = null;
+        if (ExamDocument.Flag(question, "IsMatrix"))
+        {
+            try
+            {
+                var table = ExamDocument.ReadMatrix(question);
+                matrix = question["Matrix"] is JsonObject && table.HasValidDesign
+                    ? new
+                    {
+                        table.Rows, table.Columns,
+                        Pools = Enumerable.Range(0, table.Columns.Length).Select(table.Choices),
+                        Answers = Enumerable.Range(0, table.Rows.Length).Select(row =>
+                            Enumerable.Range(0, table.Columns.Length).Select(column => table.CorrectIndex(row, column)))
+                    }
+                    : new { Error = "Open the Matrix PBQ Designer to configure the table." };
+            }
+            catch (JsonException)
+            {
+                matrix = new { Error = "The saved matrix could not be read." };
+            }
+        }
+
         var initial = new
         {
             stem = ExamRichReader.SafeFragment(ExamDocument.Value(question, "StemRich"), ExamDocument.Value(question, "Stem")),
             explanation = ExamRichReader.SafeFragment(ExamDocument.Value(question, "ExplanationRich"),
-                ExamDocument.Value(question, "Explanation", dropdown is null && sequencing is null ? "No explanation was provided." : "")),
+                ExamDocument.Value(question, "Explanation", dropdown is null && sequencing is null && matrix is null ? "No explanation was provided." : "")),
             multiple = ExamDocument.Flag(question, "MultipleSelect"),
             choices = order.Select(index => new
             {
@@ -87,7 +109,8 @@ public sealed partial class MainForm
             correct = question["Correct"] as JsonArray ?? new JsonArray(),
             choiceQuestion,
             dropdown,
-            sequencing
+            sequencing,
+            matrix
         };
         string page = reader.ReadToEnd().Replace("/*PREVIEW_DATA*/ null", JsonSerializer.Serialize(initial), StringComparison.Ordinal);
         var browser = CreateHtmlView(page, payload =>

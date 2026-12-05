@@ -19,6 +19,11 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
 .dropdown-response{font:inherit;max-width:100%;margin:2px 3px;padding:3px 5px}
 .dropdown-correct{display:inline-block;border:1px solid #176339;border-radius:4px;background:#eef8f0;color:#176339;padding:2px 6px}
 #dropdown-status,#sequence-status{margin:10px 0}
+.matrix-table{overflow-x:auto;margin:12px 0}
+.matrix-table table{min-width:100%}
+.matrix-table th{text-align:left;background:#f5f6fa}
+.matrix-table select{font:inherit;min-width:9rem;max-width:20rem}
+.matrix-table .correct{background:#eef8f0;color:#176339}
 #sequence-attempt,#solved-sequence{padding-inline-start:2rem}
 #sequence-attempt li,#solved-sequence li{margin:6px 0;padding:6px 8px;border:1px solid #dee2eb;border-radius:5px}
 #sequence-attempt li[draggable=true]{cursor:grab}
@@ -28,7 +33,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
 .sequence-moves button{padding:3px 8px}
 .sequence-moves button:disabled,#check-sequence:disabled{opacity:.5;cursor:default}
 #solved-sequence li{background:#eef8f0;color:#176339;border-color:#a3cdb2}
-#feedback.dropdown-answer,#feedback.sequence-answer{background:#eff0fa;border-color:#dee2eb}
+#feedback.dropdown-answer,#feedback.sequence-answer,#feedback.matrix-answer{background:#eff0fa;border-color:#dee2eb}
 #feedback{margin-top:16px;padding:13px;border:1px solid #e3d9ad;background:#fff9e1}h2{margin:0 0 8px;font-size:20px}
 </style>
 </head>
@@ -43,6 +48,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
   <p id="sequence-instructions">Drag the steps into order or use the up and down buttons.</p>
   <ol id="sequence-attempt"></ol>
 </section>
+<div id="matrix-attempt" class="matrix-table" hidden></div>
 <div class="actions">
   <label id="review"><input type="checkbox"> Flag for review</label>
   <button type="button" id="check-dropdown" hidden>Check Answer</button>
@@ -57,6 +63,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
   <p id="answer-summary"><strong>Correct answer</strong> <span id="key"></span></p>
   <div id="solved-prompt" hidden></div>
   <ol id="solved-sequence" hidden></ol>
+  <div id="solved-matrix" class="matrix-table" hidden></div>
   <div id="explanation"></div>
 </section>
 </main>
@@ -90,7 +97,8 @@ const choices = data.choices.map((answer, index) => {
   byId('choices').append(row);
   return {row, input, letter, correct:correct.has(answer.index)};
 });
-if (data.sequencing) setupSequence(data.sequencing);
+if (data.matrix) setupMatrix(data.matrix);
+else if (data.sequencing) setupSequence(data.sequencing);
 else if (data.dropdown) setupDropdown(data.dropdown);
 else byId('show-answer').addEventListener('click', () => {
   byId('response').textContent = choices.filter(choice => choice.input.checked).map(choice => choice.letter).join(', ') || 'Unanswered';
@@ -104,6 +112,94 @@ else byId('show-answer').addEventListener('click', () => {
   byId('feedback').hidden = false;
   byId('feedback').focus();
 });
+function setupMatrix(matrix) {
+  const show = byId('show-answer');
+  const check = byId('check-dropdown');
+  const status = byId('dropdown-status');
+  const feedback = byId('feedback');
+  status.hidden = false;
+  if (matrix.Error) {
+    status.textContent = matrix.Error;
+    show.hidden = true;
+    return;
+  }
+  const responses = [];
+  let showing = false;
+
+  function makeTable(solved) {
+    const table = document.createElement('table');
+    table.setAttribute('aria-label', solved ? 'Correct matrix answers' : 'Matrix response');
+    const headers = table.createTHead().insertRow();
+    headers.insertCell();
+    for (const column of matrix.Columns) {
+      const heading = document.createElement('th');
+      heading.scope = 'col';
+      heading.textContent = column;
+      headers.append(heading);
+    }
+    const body = table.createTBody();
+    matrix.Rows.forEach((row, rowIndex) => {
+      const tr = body.insertRow();
+      const heading = document.createElement('th');
+      heading.scope = 'row';
+      heading.textContent = row;
+      tr.append(heading);
+      matrix.Pools.forEach((pool, columnIndex) => {
+        const cell = tr.insertCell();
+        const correct = matrix.Answers[rowIndex][columnIndex];
+        if (solved) {
+          cell.textContent = pool[correct] ?? '(Not set)';
+          cell.classList.toggle('correct', correct >= 0);
+          return;
+        }
+        const select = document.createElement('select');
+        select.setAttribute('aria-label', row + ' — ' + matrix.Columns[columnIndex]);
+        select.add(new Option('— Select —', ''));
+        pool.forEach((option, index) => select.add(new Option(option, String(index))));
+        select.onchange = () => { status.textContent = ''; };
+        cell.append(select);
+        responses.push({select, correct});
+      });
+    });
+    return table;
+  }
+
+  const attempt = byId('matrix-attempt');
+  attempt.append(makeTable(false));
+  attempt.hidden = false;
+  const solved = byId('solved-matrix');
+  solved.append(makeTable(true));
+  solved.hidden = false;
+  show.textContent = 'Show Answer';
+  show.setAttribute('aria-controls', 'feedback');
+  show.setAttribute('aria-expanded', 'false');
+  check.hidden = false;
+  feedback.classList.add('matrix-answer');
+  feedback.querySelector('h2').textContent = 'Answer';
+  check.onclick = () => {
+    if (responses.some(({correct}) => correct < 0)) {
+      status.textContent = 'Complete the authored matrix solution first.';
+      return;
+    }
+    if (responses.some(({select}) => select.value === '')) {
+      status.textContent = 'Complete every matrix cell before checking.';
+      return;
+    }
+    const matched = responses.filter(({select, correct}) => Number(select.value) === correct).length;
+    status.textContent = matched === responses.length ? 'Correct matrix response.' :
+      matched + ' of ' + responses.length + ' cells correct.';
+  };
+  show.onclick = () => {
+    showing = !showing;
+    feedback.hidden = !showing;
+    show.textContent = showing ? 'Hide Answer' : 'Show Answer';
+    show.setAttribute('aria-expanded', String(showing));
+    check.disabled = showing;
+    status.textContent = '';
+    for (const {select} of responses) select.disabled = showing;
+  };
+}
+
 function setupSequence(sequence) {
   const show = byId('show-answer');
   const check = byId('check-sequence');
