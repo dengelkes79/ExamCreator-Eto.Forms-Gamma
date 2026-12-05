@@ -18,7 +18,12 @@ button{font:inherit;border:1px solid #322673;border-radius:6px;background:#30206
 button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2px}
 .dropdown-response{font:inherit;max-width:100%;margin:2px 3px;padding:3px 5px}
 .dropdown-correct{display:inline-block;border:1px solid #176339;border-radius:4px;background:#eef8f0;color:#176339;padding:2px 6px}
-#dropdown-status,#sequence-status{margin:10px 0}
+#dropdown-status,#sequence-status,#free-text-status{margin:10px 0}
+#free-text-question{margin:12px 0}
+#free-text-question label{display:block;font-weight:600;margin-bottom:5px}
+#free-text-input{box-sizing:border-box;font:inherit;width:min(100%, 36rem);padding:7px 9px;border:1px solid #a9b0c0;border-radius:4px}
+#free-text-input:focus-visible{outline:2px solid #408e85;outline-offset:2px}
+#solved-free-text li{color:#176339;background:#eef8f0;padding:5px 8px;white-space:pre-wrap}
 .matrix-table{overflow-x:auto;margin:12px 0}
 .matrix-table table{min-width:100%}
 .matrix-table th{text-align:left;background:#f5f6fa}
@@ -33,7 +38,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
 .sequence-moves button{padding:3px 8px}
 .sequence-moves button:disabled,#check-sequence:disabled{opacity:.5;cursor:default}
 #solved-sequence li{background:#eef8f0;color:#176339;border-color:#a3cdb2}
-#feedback.dropdown-answer,#feedback.sequence-answer,#feedback.matrix-answer{background:#eff0fa;border-color:#dee2eb}
+#feedback.dropdown-answer,#feedback.sequence-answer,#feedback.matrix-answer,#feedback.free-text-answer{background:#eff0fa;border-color:#dee2eb}
 #feedback{margin-top:16px;padding:13px;border:1px solid #e3d9ad;background:#fff9e1}h2{margin:0 0 8px;font-size:20px}
 </style>
 </head>
@@ -49,6 +54,10 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
   <ol id="sequence-attempt"></ol>
 </section>
 <div id="matrix-attempt" class="matrix-table" hidden></div>
+<div id="free-text-question" hidden>
+  <label for="free-text-input">Your answer</label>
+  <input id="free-text-input" type="text" autocomplete="off" spellcheck="false">
+</div>
 <div class="actions">
   <label id="review"><input type="checkbox"> Flag for review</label>
   <button type="button" id="check-dropdown" hidden>Check Answer</button>
@@ -57,6 +66,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
 </div>
 <p id="dropdown-status" role="status" hidden></p>
 <p id="sequence-status" role="status" hidden></p>
+<p id="free-text-status" role="status" hidden></p>
 <section id="feedback" hidden tabindex="-1">
   <h2>Answer and explanation</h2>
   <p id="response-summary"><strong>Your answer</strong> <span id="response"></span></p>
@@ -64,6 +74,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
   <div id="solved-prompt" hidden></div>
   <ol id="solved-sequence" hidden></ol>
   <div id="solved-matrix" class="matrix-table" hidden></div>
+  <ul id="solved-free-text" hidden></ul>
   <div id="explanation"></div>
 </section>
 </main>
@@ -97,7 +108,8 @@ const choices = data.choices.map((answer, index) => {
   byId('choices').append(row);
   return {row, input, letter, correct:correct.has(answer.index)};
 });
-if (data.matrix) setupMatrix(data.matrix);
+if (data.freeText) setupFreeText(data.freeText);
+else if (data.matrix) setupMatrix(data.matrix);
 else if (data.sequencing) setupSequence(data.sequencing);
 else if (data.dropdown) setupDropdown(data.dropdown);
 else byId('show-answer').addEventListener('click', () => {
@@ -112,6 +124,79 @@ else byId('show-answer').addEventListener('click', () => {
   byId('feedback').hidden = false;
   byId('feedback').focus();
 });
+function setupFreeText(question) {
+  const show = byId('show-answer');
+  const check = byId('check-dropdown');
+  const status = byId('free-text-status');
+  status.hidden = false;
+  if (question.Error) {
+    status.textContent = question.Error;
+    show.hidden = true;
+    return;
+  }
+
+  const input = byId('free-text-input');
+  const solved = byId('solved-free-text');
+  const feedback = byId('feedback');
+  let showing = false;
+  let requestId = 0;
+  let awaitingGrade = false;
+  input.placeholder = question.Placeholder;
+  byId('free-text-question').hidden = false;
+  check.hidden = false;
+  show.textContent = 'Show Answer';
+  show.setAttribute('aria-controls', 'feedback');
+  show.setAttribute('aria-expanded', 'false');
+  feedback.classList.add('free-text-answer');
+  feedback.querySelector('h2').textContent = 'Answer';
+  for (const answer of question.Answers) {
+    const item = document.createElement('li');
+    item.textContent = answer;
+    solved.append(item);
+  }
+  solved.hidden = false;
+
+  function clearGrade() {
+    requestId++;
+    awaitingGrade = false;
+    status.textContent = '';
+  }
+
+  window.receivePreviewReply = reply => {
+    if (!awaitingGrade || showing || reply.requestId !== requestId) return;
+    awaitingGrade = false;
+    status.textContent = reply.feedback;
+  };
+  window.chrome?.webview?.addEventListener('message', event => window.receivePreviewReply(event.data));
+  input.oninput = clearGrade;
+  check.onclick = () => {
+    clearGrade();
+    if (input.value.length > 4096) {
+      status.textContent = 'The response is too long to check.';
+      return;
+    }
+    awaitingGrade = true;
+    const message = JSON.stringify({gradeFreeText:input.value, requestId});
+    if (window.chrome?.webview) window.chrome.webview.postMessage(message);
+    else window.eto?.postMessage(message);
+  };
+  input.onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      check.click();
+    }
+  };
+  show.onclick = () => {
+    showing = !showing;
+    clearGrade();
+    feedback.hidden = !showing;
+    show.textContent = showing ? 'Hide Answer' : 'Show Answer';
+    show.setAttribute('aria-expanded', String(showing));
+    input.readOnly = showing;
+    check.disabled = showing;
+  };
+}
+
 function setupMatrix(matrix) {
   const show = byId('show-answer');
   const check = byId('check-dropdown');

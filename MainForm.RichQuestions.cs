@@ -78,7 +78,7 @@ public sealed partial class MainForm
     }
 
     private static Control CreateHtmlView(string page, Action<string>? onEdit, out Action dispose,
-        Action<Action>? onPrintReady = null)
+        Action<Action>? onPrintReady = null, Func<string, string?>? onPreviewRequest = null)
     {
 #if ETO_WPF
         var webView = new Microsoft.Web.WebView2.Wpf.WebView2();
@@ -114,7 +114,11 @@ public sealed partial class MainForm
                     args.Cancel = args.Uri != address;
                 core.WebMessageReceived += (_, args) =>
                 {
-                    if (args.Source == address) onEdit?.Invoke(args.TryGetWebMessageAsString());
+                    if (args.Source != address) return;
+                    string payload = args.TryGetWebMessageAsString();
+                    onEdit?.Invoke(payload);
+                    if (!disposed && onPreviewRequest?.Invoke(payload) is { } reply)
+                        core.PostWebMessageAsJson(reply);
                 };
                 if (onPrintReady != null)
                     core.NavigationCompleted += (_, args) =>
@@ -139,7 +143,12 @@ public sealed partial class MainForm
             if (args.Uri != null && args.Uri.Scheme is "http" or "https")
                 args.Cancel = true;
         };
-        view.MessageReceived += (_, args) => onEdit?.Invoke(args.Message);
+        view.MessageReceived += (_, args) =>
+        {
+            onEdit?.Invoke(args.Message);
+            if (onPreviewRequest?.Invoke(args.Message) is { } reply)
+                _ = view.ExecuteScriptAsync($"window.receivePreviewReply?.({reply});");
+        };
         if (onPrintReady != null)
             view.DocumentLoaded += (_, _) => onPrintReady(() => view.ExecuteScript("window.print();"));
         view.LoadHtml(page);

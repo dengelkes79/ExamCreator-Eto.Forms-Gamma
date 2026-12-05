@@ -95,11 +95,48 @@ public sealed partial class MainForm
             }
         }
 
+        FreeTextData? freeText = null;
+        object? freeTextPreview = null;
+        if (ExamDocument.Flag(question, "IsFreeText"))
+        {
+            try
+            {
+                freeText = ExamDocument.ReadFreeText(question);
+                freeTextPreview = freeText.AcceptedAnswers.Any(answer => !string.IsNullOrWhiteSpace(answer))
+                    ? new { freeText.Placeholder, Answers = freeText.AcceptedAnswers.Where(answer => !string.IsNullOrWhiteSpace(answer)) }
+                    : new { Error = "Configure accepted answers in the Free Text PBQ Designer." };
+            }
+            catch (JsonException)
+            {
+                freeTextPreview = new { Error = "The saved Free Text answers could not be read." };
+            }
+        }
+
+        string? GradeFreeText(string payload)
+        {
+            if (freeText is null || selected?.Data != question || tabs.SelectedIndex != 1 || payload.Length > 32768)
+                return null;
+            try
+            {
+                if (JsonNode.Parse(payload) is not JsonObject message ||
+                    message["gradeFreeText"] is not JsonValue input || !input.TryGetValue<string>(out var response) ||
+                    message["requestId"] is not JsonValue request || !request.TryGetValue<int>(out int requestId))
+                    return null;
+                return JsonSerializer.Serialize(new
+                {
+                    requestId,
+                    feedback = string.IsNullOrWhiteSpace(response) ? "Enter an answer before checking." :
+                        freeText.Matches(response) ? "Correct answer." : "Incorrect answer. Try again."
+                });
+            }
+            catch (JsonException) { return null; }
+        }
+
         var initial = new
         {
             stem = ExamRichReader.SafeFragment(ExamDocument.Value(question, "StemRich"), ExamDocument.Value(question, "Stem")),
             explanation = ExamRichReader.SafeFragment(ExamDocument.Value(question, "ExplanationRich"),
-                ExamDocument.Value(question, "Explanation", dropdown is null && sequencing is null && matrix is null ? "No explanation was provided." : "")),
+                ExamDocument.Value(question, "Explanation", dropdown is null && sequencing is null && matrix is null && freeTextPreview is null ? "No explanation was provided." : "")),
             multiple = ExamDocument.Flag(question, "MultipleSelect"),
             choices = order.Select(index => new
             {
@@ -110,7 +147,8 @@ public sealed partial class MainForm
             choiceQuestion,
             dropdown,
             sequencing,
-            matrix
+            matrix,
+            freeText = freeTextPreview
         };
         string page = reader.ReadToEnd().Replace("/*PREVIEW_DATA*/ null", JsonSerializer.Serialize(initial), StringComparison.Ordinal);
         var browser = CreateHtmlView(page, payload =>
@@ -121,7 +159,7 @@ public sealed partial class MainForm
                 if (JsonNode.Parse(payload) is JsonObject message) TryOpenQuestionLink(message);
             }
             catch (JsonException) { }
-        }, out var dispose);
+        }, out var dispose, onPreviewRequest: freeText is null ? null : GradeFreeText);
         disposeStudentPreview = dispose;
         return browser;
     }
