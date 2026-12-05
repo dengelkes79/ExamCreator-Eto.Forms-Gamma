@@ -25,7 +25,7 @@ public sealed partial class MainForm
         using var dialog = new Dialog
         {
             Title = "Command-Line Simulation — PBQ Designer",
-            ClientSize = new Size(930, 820), MinimumSize = new Size(620, 470)
+            ClientSize = new Size(930, 820), MinimumSize = new Size(620, 470), Resizable = true
         };
         var profiles = CommandLineData.Profiles.Contains(source.Profile)
             ? CommandLineData.Profiles : CommandLineData.Profiles.Append(source.Profile).ToArray();
@@ -98,11 +98,11 @@ public sealed partial class MainForm
 
         var addRule = ActionButton("Add Rule", () =>
         {
+            if (PromptForCommandRule(dialog) is not { } rule) return;
             Commit();
-            rules.Add(new CommandRule("", "", "", true));
+            rules.Add(rule);
             RefreshRules(rules.Count - 1);
             TrackChange();
-            command.Focus();
         });
         var removeRule = ActionButton("Remove Rule", () =>
         {
@@ -365,6 +365,51 @@ public sealed partial class MainForm
         RefreshHosts();
         last = Snapshot();
         dialog.ShowModal(this);
+    }
+
+    private static CommandRule? PromptForCommandRule(Window owner)
+    {
+        using var dialog = new Dialog
+        {
+            Title = "Add Command Rule",
+            ClientSize = new Size(600, 405),
+            MinimumSize = new Size(430, 310),
+            Resizable = true
+        };
+        var command = new TextBox();
+        var aliases = new TextBox();
+        var output = new TextArea { Height = 120, Wrap = false };
+        var required = new CheckBox { Text = "Required for a correct solution", Checked = true };
+        CommandRule? result = null;
+        var add = ActionButton("Add Rule", () =>
+        {
+            string text = command.Text.Trim();
+            if (text.Length == 0) return;
+            result = new CommandRule(text, aliases.Text.Trim(), output.Text, required.Checked == true);
+            dialog.Close();
+        });
+        add.Enabled = false;
+        command.TextChanged += (_, _) => add.Enabled = !string.IsNullOrWhiteSpace(command.Text);
+        var cancel = ActionButton("Cancel", dialog.Close);
+        dialog.AbortButton = cancel;
+        dialog.Content = new TableLayout
+        {
+            Padding = 12, Spacing = new Size(0, 6),
+            Rows =
+            {
+                new TableRow(Heading("Exact command")),
+                new TableRow(new TableCell(command, true)),
+                new TableRow(Heading("Aliases (separate with |)")),
+                new TableRow(aliases),
+                new TableRow(Heading("Simulated output")),
+                new TableRow(new TableCell(output, true)) { ScaleHeight = true },
+                new TableRow(required),
+                new TableRow(ButtonRow(add, cancel))
+            }
+        };
+        dialog.Shown += (_, _) => command.Focus();
+        dialog.ShowModal(owner);
+        return result;
     }
 
     private static string[] CommandProfileWarnings(CommandLineData data) =>
