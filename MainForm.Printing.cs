@@ -14,45 +14,85 @@ public sealed partial class MainForm
         if (exam is not { } current) return;
         var document = new ExamPrintDocument(current);
         var question = selected is { Kind: "Question" } node ? node.Data : null;
-        using var dialog = new Dialog { Title = "Print / Export PDF", ClientSize = new Size(640, 615) };
-        var body = new StackLayout { Padding = 12, Spacing = 7, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        body.Items.Add(Heading("Practice sets and case studies"));
+        using var dialog = new Dialog
+        {
+            Title = "Print / Export PDF — CertExam Studio", ClientSize = new Size(650, 600),
+            MinimumSize = new Size(540, 430), Resizable = true
+        };
+        var body = new TableLayout { Padding = 12, Spacing = new Size(0, 10) };
+        void AddRow(Control control) => body.Rows.Add(new TableRow(new TableCell(control, true)));
+        string pdfHint = OperatingSystem.IsWindows()
+            ? "Choose Microsoft Print to PDF in the printer dialog to export a PDF."
+            : "Choose a PDF destination in the print dialog to export a PDF.";
+        AddRow(new Label
+        {
+            Text = $"Choose a printer from the print preview. {pdfHint} Answers and explanations are excluded by default.",
+            Wrap = WrapMode.Word, TextColor = Ink
+        });
+
+        var sources = new StackLayout { Padding = 8, Spacing = 4, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var sourceGroup = new GroupBox { Text = "Practice sets and case studies" };
+        AddRow(sourceGroup);
+
         (string Id, CheckBox Box)[] Sources(string key, string prefix) =>
             current.Entries(key).Where(item => ExamPrintDocument.Id(item).Length > 0)
-                .Select(item => (ExamPrintDocument.Id(item), Flag(prefix + ExamDocument.Value(item, "Title", "Untitled")))).ToArray();
+                .Select(item =>
+                {
+                    var box = Flag(prefix + ExamDocument.Value(item, "Title", "Untitled"));
+                    sources.Items.Add(box);
+                    return (ExamPrintDocument.Id(item), box);
+                }).ToArray();
 
-        CheckBox Flag(string label, bool value = true)
-        {
-            var check = new CheckBox { Text = label, Checked = value };
-            body.Items.Add(check);
-            return check;
-        }
+        static CheckBox Flag(string label, bool value = true) => new() { Text = label, Checked = value };
 
         var sets = Sources("PracticeSets", "");
         var cases = Sources("CaseStudies", "Case study: ");
         var others = document.HasOtherQuestions ? Flag("Other questions") : null;
+        if (others != null) sources.Items.Add(others);
+        if (sources.Items.Count == 0)
+            sources.Items.Add(new Label { Text = "No practice sets or case studies." });
+        sourceGroup.Content = sources.Items.Count > 3
+            ? new Scrollable { Content = sources, Height = 100, Border = BorderType.None, ExpandContentWidth = true }
+            : sources;
+
         var selectedOnly = Flag("Current selected question only", false);
+        AddRow(selectedOnly);
         selectedOnly.Enabled = question != null;
         selectedOnly.CheckedChanged += (_, _) =>
         {
             foreach (var source in sets.Concat(cases)) source.Box.Enabled = selectedOnly.Checked != true;
             if (others != null) others.Enabled = selectedOnly.Checked != true;
         };
-        body.Items.Add(Heading("Output settings"));
-        var properties = Flag("Exam properties");
-        var description = Flag("Exam description");
+
+        var properties = Flag("Exam file properties");
+        var description = Flag("Description");
         var sections = Flag("Section list");
         var overview = Flag("Case study overview");
-        var scenario = Flag("Case study scenario");
-        var questions = Flag("Question prompts and choices");
-        var domains = Flag("Question sections");
+        var scenario = Flag("Case study");
+        var questions = Flag("Question");
+        var domains = Flag("Question section");
         var exhibits = Flag("Exhibits");
-        var answers = Flag("Answer key", false);
-        var explanation = Flag("Explanations", false);
-        body.Items.Add(Heading("Footer text"));
+        var answers = Flag("Answer", false);
+        var explanation = Flag("Explanation", false);
+        AddRow(new GroupBox
+        {
+            Text = "Output settings",
+            Content = new TableLayout
+            {
+                Padding = 8, Spacing = new Size(12, 6),
+                Rows =
+                {
+                    new TableRow(new TableCell(properties, true), new TableCell(overview, true), new TableCell(domains, true)),
+                    new TableRow(description, scenario, answers),
+                    new TableRow(sections, questions, explanation),
+                    new TableRow(exhibits, null, null)
+                }
+            }
+        });
+        AddRow(new Label { Text = "Page footer (text printed at the end of the document):" });
         var footer = new TextBox();
-        body.Items.Add(footer);
-        var previewButton = ActionButton("Open Print Preview", () =>
+        AddRow(footer);
+        var previewButton = ActionButton("Print / Export PDF…", () =>
         {
             var options = new ExamPrintOptions
             {
@@ -75,15 +115,21 @@ public sealed partial class MainForm
             try { ShowPrintPreview(dialog, document.Build(options)); }
             catch (Exception error) { MessageBox.Show(dialog, error.Message, "Could Not Prepare Print Preview"); }
         });
-        var cancel = ActionButton("Close", dialog.Close);
+        var cancel = ActionButton("Cancel", dialog.Close);
+        dialog.DefaultButton = previewButton;
         dialog.AbortButton = cancel;
         dialog.Content = new TableLayout
         {
-            Padding = 8, Spacing = new Size(0, 8),
+            Padding = 6, Spacing = new Size(8, 8),
             Rows =
             {
-                new TableRow(new TableCell(new Scrollable { Content = body }, true)) { ScaleHeight = true },
-                new TableRow(ButtonRow(previewButton, cancel))
+                new TableRow(new TableCell(body, true)),
+                new TableRow(new Panel()) { ScaleHeight = true },
+                new TableRow(new TableCell(new TableLayout
+                {
+                    Spacing = new Size(8, 0),
+                    Rows = { new TableRow(new TableCell(null, true), previewButton, cancel) }
+                }, true))
             }
         };
         dialog.ShowModal(this);
