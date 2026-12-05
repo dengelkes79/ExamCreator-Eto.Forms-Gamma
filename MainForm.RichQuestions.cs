@@ -4,7 +4,6 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Xml;
 using Eto.Forms;
 
 namespace ExamCreator_Eto.Forms;
@@ -20,18 +19,6 @@ public sealed partial class MainForm
         disposeQuestionBrowser = null;
     }
 
-    private static string RichFragment(string? encoded, string plain)
-    {
-        try
-        {
-            return ExamRichReader.Fragment(string.IsNullOrEmpty(encoded) ? null : Convert.FromBase64String(encoded), plain);
-        }
-        catch (Exception error) when (error is FormatException or InvalidDataException or IOException or XmlException)
-        {
-            return ExamRichReader.Fragment(null, plain);
-        }
-    }
-
     private Control CreateRichQuestionEditor(ExamDocument current, JsonObject question)
     {
         using var stream = typeof(MainForm).Assembly.GetManifestResourceStream("QuestionEditor.html")!;
@@ -43,20 +30,20 @@ public sealed partial class MainForm
         bool active = true;
         var initial = new
         {
-            stem = RichFragment(ExamDocument.Value(question, "StemRich"), ExamDocument.Value(question, "Stem")),
-            explanation = RichFragment(ExamDocument.Value(question, "ExplanationRich"), ExamDocument.Value(question, "Explanation")),
+            stem = ExamRichReader.SafeFragment(ExamDocument.Value(question, "StemRich"), ExamDocument.Value(question, "Stem")),
+            explanation = ExamRichReader.SafeFragment(ExamDocument.Value(question, "ExplanationRich"), ExamDocument.Value(question, "Explanation")),
             multiple = ExamDocument.Flag(question, "MultipleSelect"),
             showChoices,
             choices = Enumerable.Range(0, count).Select(index =>
             {
                 string text = choices.ElementAtOrDefault(index) ?? "";
                 string? package = index < packages?.Count ? (string?)packages[index] : null;
-                return new { text, rich = !string.IsNullOrEmpty(package) ? RichFragment(package, text) : null };
+                return new { text, rich = !string.IsNullOrEmpty(package) ? ExamRichReader.SafeFragment(package, text) : null };
             }),
             correct = question["Correct"] as JsonArray ?? new JsonArray()
         };
         string page = reader.ReadToEnd().Replace("/*EXAM_DATA*/ null", JsonSerializer.Serialize(initial), StringComparison.Ordinal);
-        var browser = CreateQuestionWebView(page, payload =>
+        var browser = CreateHtmlView(page, payload =>
         {
             if (!active || exam != current || !current.Questions.Contains(question)) return;
             if (payload.Length > 8 * 1024 * 1024)
@@ -83,8 +70,7 @@ public sealed partial class MainForm
             {
                 status.Text = "Question edit could not be applied: " + error.Message;
             }
-        });
-        var dispose = disposeQuestionBrowser;
+        }, out var dispose);
         disposeQuestionBrowser = () =>
         {
             active = false;
@@ -93,14 +79,15 @@ public sealed partial class MainForm
         return browser;
     }
 
-    private Control CreateQuestionWebView(string page, Action<string> onEdit)
+    private static Control CreateHtmlView(string page, Action<string>? onEdit, out Action dispose,
+        Action<Action>? onPrintReady = null)
     {
 #if ETO_WPF
         var webView = new Microsoft.Web.WebView2.Wpf.WebView2();
         var host = new NativeControlHost(webView);
         bool started = false;
         bool disposed = false;
-        disposeQuestionBrowser = () =>
+        dispose = () =>
         {
             disposed = true;
             webView.Dispose();
@@ -129,26 +116,34 @@ public sealed partial class MainForm
                     args.Cancel = args.Uri != address;
                 core.WebMessageReceived += (_, args) =>
                 {
-                    if (args.Source == address) onEdit(args.TryGetWebMessageAsString());
+                    if (args.Source == address) onEdit?.Invoke(args.TryGetWebMessageAsString());
                 };
+                if (onPrintReady != null)
+                    core.NavigationCompleted += (_, args) =>
+                    {
+                        if (args.IsSuccess && !disposed)
+                            onPrintReady(() => core.ShowPrintUI(Microsoft.Web.WebView2.Core.CoreWebView2PrintDialogKind.System));
+                    };
                 core.Navigate(address);
             }
             catch (Exception error)
             {
-                if (!disposed) MessageBox.Show(host.ParentWindow, error.Message, "Could not open the question editor");
+                if (!disposed) MessageBox.Show(host.ParentWindow, error.Message, "Could not open the document view");
             }
         };
         return host;
 #else
         var view = new WebView();
-        disposeQuestionBrowser = view.Dispose;
+        dispose = view.Dispose;
         view.OpenNewWindow += (_, args) => args.Cancel = true;
         view.DocumentLoading += (_, args) =>
         {
             if (args.Uri != null && args.Uri.Scheme is "http" or "https")
                 args.Cancel = true;
         };
-        view.MessageReceived += (_, args) => onEdit(args.Message);
+        view.MessageReceived += (_, args) => onEdit?.Invoke(args.Message);
+        if (onPrintReady != null)
+            view.DocumentLoaded += (_, _) => onPrintReady(() => view.ExecuteScript("window.print();"));
         view.LoadHtml(page);
         return view;
 #endif

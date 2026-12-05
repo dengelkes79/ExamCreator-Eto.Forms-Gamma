@@ -25,6 +25,18 @@ internal static class ExamRichReader
 
     internal static bool HasContent(byte[]? package) => package is { Length: > 0 };
 
+    internal static string SafeFragment(string? encoded, string plain)
+    {
+        try
+        {
+            return Fragment(string.IsNullOrEmpty(encoded) ? null : Convert.FromBase64String(encoded), plain);
+        }
+        catch (Exception error) when (error is FormatException or InvalidDataException or IOException or XmlException)
+        {
+            return Fragment(null, plain);
+        }
+    }
+
     internal static string Fragment(byte[]? package, string plainText)
     {
         if (!HasContent(package)) return "<p>" + EncodeLines(plainText) + "</p>";

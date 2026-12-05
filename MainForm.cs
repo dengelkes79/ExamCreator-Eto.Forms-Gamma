@@ -61,7 +61,7 @@ public sealed partial class MainForm : Form
         var open = new Command { MenuText = "Open Exam...", Shortcut = Application.Instance.CommonModifier | Keys.O };
         open.Executed += (_, _) => OpenExam();
         closeExam.Executed += (_, _) => { if (CanDiscardChanges()) ClearExam(); };
-        saveCopy.Executed += (_, _) => SaveExamCopy();
+        ConfigureFileCommands();
         Closed += (_, _) => ReleaseQuestionBrowser();
         Closing += (_, eventArgs) =>
         {
@@ -102,7 +102,6 @@ public sealed partial class MainForm : Form
 
     private Control CreateExamToolbar(Command open)
     {
-        var print = new Command { MenuText = "Print / Export PDF", Enabled = false };
         var tools = new StackLayout
         {
             Orientation = Orientation.Horizontal,
@@ -117,14 +116,14 @@ public sealed partial class MainForm : Form
                     graphics.DrawLines(Ink, [new(2, 15.5f), new(15.5f, 15.5f), new(18, 8.5f),
                         new(5, 8.5f), new(2, 15.5f)]);
                 }),
-                ToolbarIcon(saveCopy, graphics =>
+                ToolbarIcon(saveExam, graphics =>
                 {
                     graphics.DrawLines(Ink, [new(4, 2.5f), new(13, 2.5f), new(15.5f, 5),
                         new(15.5f, 17.5f), new(4, 17.5f), new(4, 2.5f)]);
                     graphics.DrawRectangle(Ink, 6.5f, 2.5f, 6, 5);
                     graphics.DrawRectangle(Ink, 6.5f, 11.5f, 6.5f, 6);
                 }),
-                ToolbarIcon(print, graphics =>
+                ToolbarIcon(printExam, graphics =>
                 {
                     graphics.DrawRectangle(Ink, 5.5f, 2.5f, 9, 4.5f);
                     graphics.DrawLines(Ink, [new(5.5f, 15), new(2.5f, 15), new(2.5f, 7),
@@ -302,7 +301,7 @@ public sealed partial class MainForm : Form
     {
         exam = null;
         explorer.DataStore = null;
-        closeExam.Enabled = saveCopy.Enabled = addChoice.Enabled = addCase.Enabled = false;
+        closeExam.Enabled = saveExam.Enabled = saveAs.Enabled = saveCopy.Enabled = printExam.Enabled = addChoice.Enabled = addCase.Enabled = false;
         Title = "CertExam Studio 2.0";
         ShowSelection(null);
         editorHost.Content = welcome;
@@ -359,7 +358,7 @@ public sealed partial class MainForm : Form
         explorer.SelectedItem = active;
         if (!ReferenceEquals(selected, active)) ShowSelection(active);
         RefreshExamTitle();
-        closeExam.Enabled = saveCopy.Enabled = addChoice.Enabled = addCase.Enabled = true;
+        closeExam.Enabled = saveExam.Enabled = saveAs.Enabled = saveCopy.Enabled = printExam.Enabled = addChoice.Enabled = addCase.Enabled = true;
         status.Text = System.IO.Path.GetFileName(opened.Path) ?? "New exam";
         questionCount.Text = $"Questions: {questions.Length}";
     }

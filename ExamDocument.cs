@@ -10,7 +10,7 @@ namespace ExamCreator_Eto.Forms;
 internal sealed partial class ExamDocument
 {
     private readonly JsonObject document;
-    internal string? Path { get; }
+    internal string? Path { get; private set; }
     internal string Name => Value(document, "Name", "Exam");
     internal string Title => Value(document, "Title", Name);
     internal JsonObject[] Questions => Entries("Questions");
@@ -176,10 +176,27 @@ internal sealed partial class ExamDocument
     private static double Number(JsonObject item, string key) =>
         item[key] is JsonValue value && value.TryGetValue<double>(out double number) ? number : double.NaN;
 
-    internal void SaveCopy(string destination)
+    internal void SaveCopy(string destination) => WriteDocument(destination, overwrite: false);
+
+    internal void SaveAs(string destination, bool overwrite = false)
     {
         string target = System.IO.Path.GetFullPath(destination);
-        if (File.Exists(target)) throw new IOException("Choose a new filename for the exam copy.");
+        WriteDocument(target, overwrite);
+        Path = target;
+        IsDirty = false;
+    }
+
+    internal void SaveActive(bool backup)
+    {
+        string target = Path ?? throw new InvalidOperationException("Save the exam to a file first.");
+        WriteDocument(target, overwrite: true, backup ? target + ".autosave.bak" : null);
+        IsDirty = false;
+    }
+
+    private void WriteDocument(string destination, bool overwrite, string? backup = null)
+    {
+        string target = System.IO.Path.GetFullPath(destination);
+        if (!overwrite && File.Exists(target)) throw new IOException("Choose a new filename for the exam copy.");
         string temporary = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(target)!, $".certexam-{Guid.NewGuid():N}.cesx");
         try
         {
@@ -206,8 +223,10 @@ internal sealed partial class ExamDocument
                 if (command.ExecuteNonQuery() != 1) throw new IOException("Could not save the exam copy.");
             }
 
-            File.Move(temporary, target);
-            IsDirty = false;
+            if (backup != null && File.Exists(target))
+                File.Replace(temporary, target, backup);
+            else
+                File.Move(temporary, target, overwrite);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
