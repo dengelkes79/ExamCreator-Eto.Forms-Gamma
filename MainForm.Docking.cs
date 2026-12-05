@@ -61,8 +61,10 @@ public sealed partial class MainForm
         var workspace = new Splitter
         {
             Orientation = Orientation.Horizontal, FixedPanel = SplitterFixedPanel.Panel1,
-            Panel2 = editorHost, Panel1MinimumSize = 160, Panel2MinimumSize = 250
+            Panel1MinimumSize = 160, Panel2MinimumSize = 250
         };
+        var center = new Panel { Content = editorHost };
+        var workspaceHost = new Panel { Padding = new Padding(12, 6), Content = center };
 
         DockItem? dragging = null;
         DockPosition? dropPosition = null;
@@ -100,24 +102,36 @@ public sealed partial class MainForm
             bool hasRight = right.Panel1 != null || right.Panel2 != null;
             if (hasLeft != (workspace.Panel1 != null))
             {
-                workspace.Panel1 = hasLeft ? left : null;
-                if (hasLeft) workspace.Position = DefaultSidebarWidth;
+                workspaceHost.Content = null;
+                if (hasLeft)
+                {
+                    workspace.Panel1 = left;
+                    workspace.Panel2 = center;
+                    workspaceHost.Content = workspace;
+                    workspace.Position = DefaultSidebarWidth;
+                }
+                else
+                {
+                    workspace.Panel1 = workspace.Panel2 = null;
+                    workspaceHost.Content = center;
+                }
             }
             if (hasRight != (centerRight.Panel2 != null))
             {
                 if (hasRight)
                 {
                     int width = editorHost.Width;
-                    workspace.Panel2 = null;
+                    center.Content = null;
                     centerRight.Panel1 = editorHost;
                     centerRight.Panel2 = right;
-                    workspace.Panel2 = centerRight;
+                    center.Content = centerRight;
                     centerRight.Position = Math.Max(250, width - DefaultSidebarWidth);
                 }
                 else
                 {
+                    center.Content = null;
                     centerRight.Panel1 = centerRight.Panel2 = null;
-                    workspace.Panel2 = editorHost;
+                    center.Content = editorHost;
                 }
             }
         }
@@ -295,7 +309,7 @@ public sealed partial class MainForm
                 new TableRow(new TableCell(menuHost, true)),
                 new TableRow(new TableCell(toolbarHost, true)),
                 new TableRow(new TableCell(targets, true)),
-                new TableRow(new TableCell(new Panel { Padding = new Padding(12, 6), Content = workspace }, true)) { ScaleHeight = true },
+                new TableRow(new TableCell(workspaceHost, true)) { ScaleHeight = true },
                 new TableRow(new Panel
                 {
                     Padding = new Padding(8, 4), BackgroundColor = Lavender,
