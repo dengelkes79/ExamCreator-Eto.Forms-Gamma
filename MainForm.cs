@@ -291,6 +291,7 @@ public sealed partial class MainForm : Form
             current.SaveCopy(path);
             RefreshExamTitle();
             status.Text = "Saved copy: " + Path.GetFileName(path);
+            RememberRecentExam(path);
         }
         catch (Exception error) { MessageBox.Show(this, error.Message, "Could not save exam copy"); }
     }
@@ -316,7 +317,12 @@ public sealed partial class MainForm : Form
         questionCount.Text = "Questions: 0";
     }
 
-    internal void LoadExam(string path) => ShowExam(ExamDocument.Open(path));
+    internal void LoadExam(string path)
+    {
+        string fullPath = Path.GetFullPath(path);
+        ShowExam(ExamDocument.Open(fullPath));
+        RememberRecentExam(fullPath);
+    }
 
     private void ShowExam(ExamDocument opened, JsonObject? focus = null, bool expandPracticeSets = false)
     {

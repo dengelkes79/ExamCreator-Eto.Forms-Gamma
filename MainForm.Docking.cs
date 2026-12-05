@@ -49,7 +49,7 @@ public sealed partial class MainForm
                     Text = "&File",
                     Items =
                     {
-                        create, open, closeExam,
+                        create, open, CreateRecentExamsMenu(), closeExam,
                         new SeparatorMenuItem(),
                         saveExam, saveAs, saveCopy,
                         new SubMenuItem { Text = "Auto Save", Items = { autoSave, autoSaveInterval } },

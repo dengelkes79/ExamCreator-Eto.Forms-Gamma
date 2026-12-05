@@ -93,6 +93,7 @@ public sealed partial class MainForm
             write();
             RefreshExamTitle();
             status.Text = "Saved: " + Path.GetFileName(current.Path);
+            if (current.Path is { } path) RememberRecentExam(path);
         }
         catch (Exception error) { MessageBox.Show(this, error.Message, "Could Not Save Exam"); }
         finally { writingExam = false; }
