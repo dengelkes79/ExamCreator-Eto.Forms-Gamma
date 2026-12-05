@@ -22,20 +22,35 @@ internal sealed class ExamDocument
         this.document = document;
     }
 
-    internal static ExamDocument Create(string title, string number)
+    internal static ExamDocument CreateStandard(string name)
     {
-        if (string.IsNullOrWhiteSpace(title)) throw new InvalidDataException("Enter an exam title.");
-        var set = new JsonObject { ["Id"] = Guid.NewGuid().ToString("N"), ["Title"] = "Practice Set 1" };
+        var setId = Guid.NewGuid().ToString("N");
+        var set = new JsonObject { ["Id"] = setId, ["Title"] = "Exam A" };
+        var question = new JsonObject
+        {
+            ["Name"] = "Question 1", ["PracticeSetId"] = setId, ["Stem"] = "", ["Explanation"] = "",
+            ["MultipleSelect"] = false, ["Choices"] = new JsonArray(), ["Correct"] = new JsonArray(),
+            ["ObjectiveIds"] = new JsonArray(), ["Exhibits"] = new JsonArray(), ["Shuffle"] = true, ["Complexity"] = 5
+        };
         var data = new JsonObject
         {
-            ["SchemaVersion"] = 5, ["Name"] = "Exam1", ["Title"] = title.Trim(), ["Number"] = number.Trim(),
+            ["SchemaVersion"] = 5, ["Name"] = name, ["Title"] = "Untitled Exam", ["Number"] = "000-000",
             ["Version"] = "1.0", ["PassingScore"] = "800", ["TimeLimit"] = "120", ["Description"] = "",
             ["ShowDescription"] = false, ["ExamTemplate"] = "automatic", ["PracticeSets"] = new JsonArray(set),
-            ["Questions"] = new JsonArray(), ["CaseStudies"] = new JsonArray(),
+            ["Questions"] = new JsonArray(question), ["CaseStudies"] = new JsonArray(),
             ["Sections"] = new JsonArray(), ["Objectives"] = new JsonArray()
         };
         return new ExamDocument(null, data) { IsDirty = true };
     }
+
+    internal void SetProperty(string key, JsonValue value)
+    {
+        if (JsonNode.DeepEquals(document[key], value)) return;
+        document[key] = value;
+        IsDirty = true;
+    }
+
+    internal bool ShowsDescription => Flag(document, "ShowDescription");
 
     internal JsonObject AddCaseStudy(string title, string scenario)
     {

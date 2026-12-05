@@ -9,37 +9,87 @@ namespace ExamCreator_Eto.Forms;
 
 public sealed partial class MainForm
 {
+    private int examSequence;
+
     private void NewExam()
     {
         if (!CanDiscardChanges()) return;
-        using var dialog = new Dialog
+        var created = ExamDocument.CreateStandard($"Exam{++examSequence}");
+        ShowExam(created, expandPracticeSets: true);
+        status.Text = "Standard exam created (not yet saved)";
+    }
+
+    private Control CreateExamProperties(ExamDocument current)
+    {
+        var fields = new StackLayout { Padding = 14, Spacing = 6, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        fields.Items.Add(new Label { Text = "Exam Properties", TextColor = Purple, Font = SystemFonts.Bold(17) });
+
+        void Update(string key, JsonValue value)
         {
-            Title = "New Exam", ClientSize = new Size(420, 200), Resizable = false
+            current.SetProperty(key, value);
+            RefreshExamTitle();
+        }
+
+        void AddField(string label, string key)
+        {
+            var input = new TextBox { Text = current.Property(key) };
+            input.TextChanged += (_, _) => Update(key, JsonValue.Create(input.Text)!);
+            fields.Items.Add(new Label { Text = label });
+            fields.Items.Add(input);
+        }
+
+        AddField("Title", "Title");
+        AddField("Exam Number", "Number");
+        AddField("File Version", "Version");
+        AddField("Passing Score", "PassingScore");
+        AddField("Time Limit (minutes)", "TimeLimit");
+        var templates = new List<(string Key, string Name)>
+        {
+            ("automatic", "Automatic"), ("general", "General certification"),
+            ("comptia", "CompTIA"), ("microsoft", "Microsoft")
         };
-        var title = new TextBox { PlaceholderText = "Exam title" };
-        var number = new TextBox { PlaceholderText = "Optional" };
-        var create = new Button { Text = "Create Exam" };
-        var cancel = new Button { Text = "Cancel" };
-        var layout = new DynamicLayout { Padding = 14, Spacing = new Size(8, 8) };
-        layout.AddRow(new Label { Text = "Title" }, title);
-        layout.AddRow(new Label { Text = "Exam number" }, number);
-        layout.AddSpace();
-        layout.AddRow(null, create, cancel);
-        dialog.Content = layout;
-        dialog.DefaultButton = create;
-        dialog.AbortButton = cancel;
-        cancel.Click += (_, _) => dialog.Close();
-        create.Click += (_, _) =>
+        string currentTemplate = current.Property("ExamTemplate", "automatic");
+        int templateIndex = templates.FindIndex(template =>
+            string.Equals(template.Key, currentTemplate, StringComparison.OrdinalIgnoreCase));
+        if (templateIndex < 0)
         {
-            try
+            templateIndex = templates.Count;
+            templates.Add((currentTemplate, currentTemplate));
+        }
+        var templatePicker = new DropDown
+        {
+            DataStore = templates.Select(template => template.Name).ToArray(), SelectedIndex = templateIndex
+        };
+        templatePicker.SelectedIndexChanged += (_, _) =>
+        {
+            if (templatePicker.SelectedIndex >= 0)
+                Update("ExamTemplate", JsonValue.Create(templates[templatePicker.SelectedIndex].Key)!);
+        };
+        fields.Items.Add(new Label { Text = "Reporting Template" });
+        fields.Items.Add(templatePicker);
+
+        var showDescription = new CheckBox { Text = "Show description before the exam", Checked = current.ShowsDescription };
+        showDescription.CheckedChanged += (_, _) =>
+            Update("ShowDescription", JsonValue.Create(showDescription.Checked == true)!);
+        fields.Items.Add(showDescription);
+
+        var description = new TextArea { Text = current.Property("Description"), Height = 155 };
+        description.TextChanged += (_, _) => Update("Description", JsonValue.Create(description.Text)!);
+        fields.Items.Add(new Label { Text = "Description" });
+        fields.Items.Add(description);
+
+        var sections = current.Entries("Sections");
+        var sectionSummary = sections.Length == 0
+            ? Details(("Sections", "This exam has no sections."))
+            : Details(sections.Select(section => (ExamDocument.Value(section, "Title", "Section"), "")).ToArray());
+        return new TabControl
+        {
+            Pages =
             {
-                var created = ExamDocument.Create(title.Text, number.Text);
-                dialog.Close();
-                ShowExam(created);
+                new TabPage { Text = "Properties", Content = new Scrollable { Content = fields } },
+                new TabPage { Text = "Sections", Content = sectionSummary }
             }
-            catch (Exception error) { MessageBox.Show(dialog, error.Message, "Could not create exam"); }
         };
-        dialog.ShowModal(this);
     }
 
     private Button? CreateChoiceEditButton(JsonObject question)

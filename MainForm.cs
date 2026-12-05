@@ -283,7 +283,7 @@ public sealed partial class MainForm : Form
 
     internal void LoadExam(string path) => ShowExam(ExamDocument.Open(path));
 
-    private void ShowExam(ExamDocument opened, JsonObject? focus = null)
+    private void ShowExam(ExamDocument opened, JsonObject? focus = null, bool expandPracticeSets = false)
     {
         var root = new ExamNode(opened.Name) { Expanded = true };
         var questions = opened.Questions;
@@ -296,7 +296,8 @@ public sealed partial class MainForm : Form
         void AddGroup(string name, string kind, JsonObject? data, JsonObject[] members)
         {
             var branch = new ExamNode($"{name} ({members.Length})", data, kind);
-            branch.Expanded = focus != null && (data == focus || members.Contains(focus));
+            branch.Expanded = (expandPracticeSets && kind == "Practice Set") ||
+                (focus != null && (data == focus || members.Contains(focus)));
             foreach (var item in members)
             {
                 string label = ExamDocument.Value(item, "Name", "Question");
@@ -317,7 +318,6 @@ public sealed partial class MainForm : Form
         if (other.Length > 0) AddGroup("Other questions", "Practice Set", null, other);
 
         exam = opened;
-        editorHost.Content = tabs;
         explorerHost.Content = explorer;
         explorer.DataStore = new TreeGridItemCollection { root };
         var active = focus == null ? root : root.Children.OfType<ExamNode>()
@@ -344,6 +344,8 @@ public sealed partial class MainForm : Form
             questionView.Content = null;
             return;
         }
+        if (node is { Kind: not "Exam" } && editorHost.Content != tabs)
+            editorHost.Content = tabs;
         if (node is { Kind: "Question", Data: { } item })
         {
             var objectiveIds = (item["ObjectiveIds"] as JsonArray)?.Select(id => (string?)id).ToHashSet() ?? [];
@@ -391,12 +393,9 @@ public sealed partial class MainForm : Form
             questionView.Content = Details((node.Name, node.Data is { } data ? ExamDocument.Value(data, "Scenario") : ""));
             return;
         }
-        properties.Content = Details(("Exam name", open.Name), ("Questions", open.Questions.Length.ToString()),
-            ("Objectives", open.Entries("Objectives").Length.ToString()));
-        questionView.Content = Details(("Exam Properties", open.Title), ("Exam number", open.Property("Number")),
-            ("File version", open.Property("Version")), ("Passing score", open.Property("PassingScore")),
-            ("Time limit (minutes)", open.Property("TimeLimit")), ("Reporting template", open.Property("ExamTemplate", "Automatic")),
-            ("Description", open.Property("Description")));
+        properties.Content = Details(("Selected", "Standard Exam"), ("Exam", open.Name),
+            ("Questions", open.Questions.Length.ToString()), ("Exam objectives", open.Entries("Objectives").Length.ToString()));
+        editorHost.Content = CreateExamProperties(open);
     }
 
     private static Scrollable Details(params (string Label, string Value)[] values)
