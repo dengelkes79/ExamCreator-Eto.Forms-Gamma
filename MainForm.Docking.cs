@@ -8,159 +8,284 @@ public sealed partial class MainForm
 {
     private const int DefaultExplorerHeight = 400;
     private const int DefaultSidebarWidth = 270;
+    private const string DockDragFormat = "application/x-certexam-dock-item";
     private bool closingWorkspace;
 
-    private void ConfigureDocking(Panel header, Splitter sidebar, Splitter workspace,
-        Command create, Command open, Command exit, Command about)
+    private enum DockPosition { Top, Left, Right, Floating }
+
+    private sealed class DockItem(string title, Size size, DockPosition home)
     {
-        var menuLayout = new Command { MenuText = "Undock Menu Bar" };
-        var toolbarLayout = new Command { MenuText = "Undock Toolbar" };
-        var explorerLayout = new Command { MenuText = "Undock Exam Explorer" };
-        var propertiesLayout = new Command { MenuText = "Undock Properties" };
+        internal string Title { get; } = title;
+        internal Size Size { get; } = size;
+        internal DockPosition Home { get; } = home;
+        internal DockPosition Position { get; set; } = home;
+        internal Control Content { get; set; } = null!;
+        internal Form? Window { get; set; }
+    }
+
+    private Control CreateDockingWorkspace(Command create, Command open, Command exit, Command about)
+    {
+        var menu = new DockItem("Menu Bar", new Size(455, 48), DockPosition.Top);
+        var toolbar = new DockItem("Toolbar", new Size(320, 48), DockPosition.Top);
+        var examExplorer = new DockItem("Exam Explorer", new Size(300, 420), DockPosition.Left);
+        var examProperties = new DockItem("Properties", new Size(300, 360), DockPosition.Left);
+        DockItem[] items = [menu, toolbar, examExplorer, examProperties];
+
         var reset = new Command
         {
             MenuText = "Set Default Layout",
             Shortcut = Application.Instance.CommonModifier | Keys.Shift | Keys.L
         };
-
         MenuBar BuildMenu() => new()
         {
             Items =
             {
                 new SubMenuItem { Text = "&File", Items = { create, open, saveCopy, closeExam, exit } },
-                new SubMenuItem
-                {
-                    Text = "&View",
-                    Items = { preview, menuLayout, toolbarLayout, explorerLayout, propertiesLayout, reset }
-                },
+                new SubMenuItem { Text = "&View", Items = { preview, reset } },
                 new SubMenuItem { Text = "E&xam", Items = { addCase, deleteCase } },
                 new SubMenuItem { Text = "&Question", Items = { addChoice } },
                 new SubMenuItem { Text = "&Help", Items = { about } }
             }
         };
-
         Menu = BuildMenu();
-        Form? floatingMenu = null;
-        menuLayout.Executed += (_, _) =>
-        {
-            if (floatingMenu is { } current)
-            {
-                current.Close();
-                return;
-            }
 
-            var window = CreateFloatingWindow("Menu Bar", new Size(455, 40));
-            window.Menu = BuildMenu();
-            window.Closed += (_, _) =>
-            {
-                floatingMenu = null;
-                if (closingWorkspace) return;
-                Menu = BuildMenu();
-                menuLayout.MenuText = "Undock Menu Bar";
-            };
-            floatingMenu = window;
-            Menu = null;
-            menuLayout.MenuText = "Redock Menu Bar";
-            window.Show();
+        var menuHost = new Panel();
+        var toolbarHost = new Panel();
+        var left = CreateSidebar();
+        var right = CreateSidebar();
+        var centerRight = new Splitter
+        {
+            Orientation = Orientation.Horizontal, FixedPanel = SplitterFixedPanel.Panel2,
+            Panel1 = editorHost, Panel1MinimumSize = 250, Panel2MinimumSize = 160
+        };
+        var workspace = new Splitter
+        {
+            Orientation = Orientation.Horizontal, FixedPanel = SplitterFixedPanel.Panel1,
+            Panel2 = centerRight, Panel1MinimumSize = 160, Panel2MinimumSize = 250
         };
 
-        var toolbar = header.Content;
-        var explorerPanel = sidebar.Panel1;
-        var propertiesPanel = sidebar.Panel2;
-        int sidebarWidth = DefaultSidebarWidth;
-        int explorerHeight = DefaultExplorerHeight;
-        bool bothPanelsDocked = true;
-
-        void UpdateSidebar()
+        DockItem? dragging = null;
+        DockPosition? dropPosition = null;
+        PointF dropLocation = default;
+        var targets = new Panel { Visible = false };
+        var top = DockTarget("Dock at top", DockPosition.Top);
+        var leftEdge = DockTarget("Dock left", DockPosition.Left);
+        var rightEdge = DockTarget("Dock right", DockPosition.Right);
+        var floatTarget = DockTarget("Float window", DockPosition.Floating);
+        targets.Content = new TableLayout
         {
-            bool hasPanels = sidebar.Panel1 != null || sidebar.Panel2 != null;
-            if (hasPanels != (workspace.Panel1 != null))
-                workspace.Panel1 = hasPanels ? sidebar : null;
-            if (hasPanels) workspace.Position = sidebarWidth;
-            bothPanelsDocked = sidebar.Panel1 != null && sidebar.Panel2 != null;
-            if (bothPanelsDocked) sidebar.Position = explorerHeight;
+            Spacing = new Size(6, 0),
+            Rows = { new TableRow(leftEdge, top, new TableCell(floatTarget, true), rightEdge) }
+        };
+
+        void UpdateSidebars()
+        {
+            var leftExplorer = At(examExplorer, DockPosition.Left);
+            var leftProperties = At(examProperties, DockPosition.Left);
+            var rightExplorer = At(examExplorer, DockPosition.Right);
+            var rightProperties = At(examProperties, DockPosition.Right);
+            // Release any moving control before assigning it to a different native parent.
+            if (left.Panel1 != leftExplorer) left.Panel1 = null;
+            if (left.Panel2 != leftProperties) left.Panel2 = null;
+            if (right.Panel1 != rightExplorer) right.Panel1 = null;
+            if (right.Panel2 != rightProperties) right.Panel2 = null;
+            left.Panel1 = leftExplorer;
+            left.Panel2 = leftProperties;
+            right.Panel1 = rightExplorer;
+            right.Panel2 = rightProperties;
+            bool hasLeft = left.Panel1 != null || left.Panel2 != null;
+            bool hasRight = right.Panel1 != null || right.Panel2 != null;
+            if (hasLeft != (workspace.Panel1 != null))
+            {
+                workspace.Panel1 = hasLeft ? left : null;
+                if (hasLeft) workspace.Position = DefaultSidebarWidth;
+            }
+            if (hasRight != (centerRight.Panel2 != null))
+            {
+                centerRight.Panel2 = hasRight ? right : null;
+                if (hasRight) centerRight.Position = Math.Max(250, centerRight.Width - DefaultSidebarWidth);
+            }
         }
 
-        var redockToolbar = RegisterDocking(toolbarLayout, "Toolbar", toolbar, new Size(320, 55),
-            docked => header.Content = docked ? toolbar : null);
-        var redockExplorer = RegisterDocking(explorerLayout, "Exam Explorer", explorerPanel, new Size(300, 420),
-            docked =>
+        static Control? At(DockItem item, DockPosition position) =>
+            item.Position == position ? item.Content : null;
+
+        void UpdateTop(DockItem item)
+        {
+            var host = item == menu ? menuHost : toolbarHost;
+            host.Content = At(item, DockPosition.Top);
+            host.Visible = host.Content != null;
+            if (item == menu)
+                Menu = host.Visible ? BuildMenu() : null;
+        }
+
+        void UpdateDock(DockItem item)
+        {
+            if (item.Home == DockPosition.Top) UpdateTop(item);
+            else UpdateSidebars();
+        }
+
+        void Place(DockItem item, DockPosition position, PointF location)
+        {
+            if (item.Position == position)
             {
-                if (bothPanelsDocked) explorerHeight = sidebar.Position;
-                if (workspace.Panel1 != null) sidebarWidth = workspace.Position;
-                sidebar.Panel1 = docked ? explorerPanel : null;
-                UpdateSidebar();
-            });
-        var redockProperties = RegisterDocking(propertiesLayout, "Properties", propertiesPanel, new Size(300, 360),
-            docked =>
-            {
-                if (bothPanelsDocked) explorerHeight = sidebar.Position;
-                if (workspace.Panel1 != null) sidebarWidth = workspace.Position;
-                sidebar.Panel2 = docked ? propertiesPanel : null;
-                UpdateSidebar();
-            });
-
-        reset.Executed += (_, _) =>
-        {
-            floatingMenu?.Close();
-            redockToolbar();
-            redockExplorer();
-            redockProperties();
-            sidebarWidth = workspace.Position = DefaultSidebarWidth;
-            explorerHeight = sidebar.Position = DefaultExplorerHeight;
-        };
-
-        KeyDown += (_, args) =>
-        {
-            if (floatingMenu == null || args.KeyData != reset.Shortcut) return;
-            reset.Execute();
-            args.Handled = true;
-        };
-
-        Closed += (_, _) =>
-        {
-            closingWorkspace = true;
-            floatingMenu?.Close();
-            redockToolbar();
-            redockExplorer();
-            redockProperties();
-        };
-    }
-
-    private Action RegisterDocking(Command command, string title, Control content, Size size, Action<bool> setDocked)
-    {
-        Form? floating = null;
-        command.Executed += (_, _) =>
-        {
-            if (floating is { } current)
-            {
-                current.Close();
+                if (item.Window is { } existing)
+                    existing.Location = new Point((int)location.X, (int)location.Y);
                 return;
             }
+            item.Position = position;
+            if (item.Window is { } oldWindow)
+                oldWindow.Close();
+            else
+                UpdateDock(item);
+            if (position != DockPosition.Floating) return;
 
-            var window = CreateFloatingWindow(title, size);
-            setDocked(false);
-            window.Content = content;
+            var window = new Form
+            {
+                Title = $"{item.Title} — CertExam Studio",
+                Owner = this,
+                ClientSize = item.Size,
+                BackgroundColor = Surface,
+                Location = new Point((int)location.X, (int)location.Y),
+                Content = item.Content
+            };
+            if (item == menu) window.Menu = BuildMenu();
+            else window.KeyDown += ResetShortcut;
+            item.Window = window;
             window.Closing += (_, _) => window.Content = null;
             window.Closed += (_, _) =>
             {
-                floating = null;
+                item.Window = null;
                 if (closingWorkspace) return;
-                setDocked(true);
-                command.MenuText = $"Undock {title}";
+                if (item.Position == DockPosition.Floating) item.Position = item.Home;
+                UpdateDock(item);
             };
-            floating = window;
-            command.MenuText = $"Redock {title}";
             window.Show();
+        }
+
+        Control DockTarget(string caption, DockPosition position)
+        {
+            var target = new Panel
+            {
+                AllowDrop = true, BackgroundColor = Lavender, Padding = new Padding(14, 9),
+                Content = Heading(caption)
+            };
+            bool Accepts() => dragging != null && (position == DockPosition.Floating ||
+                (dragging.Home == DockPosition.Top ? position == DockPosition.Top : position != DockPosition.Top));
+            void UpdateEffect(object? sender, DragEventArgs args) =>
+                args.Effects = Accepts() ? DragEffects.Move : DragEffects.None;
+            target.DragEnter += UpdateEffect;
+            target.DragOver += UpdateEffect;
+            target.DragDrop += (_, args) =>
+            {
+                if (!Accepts()) return;
+                dropPosition = position;
+                dropLocation = Mouse.Position;
+                args.Effects = DragEffects.Move;
+            };
+            return target;
+        }
+
+        Control Grip(DockItem item, string label)
+        {
+            var grip = new Drawable
+            {
+                Size = new Size(label.Length > 1 ? 145 : 22, 22),
+                Cursor = new Cursor(CursorType.Move),
+                ToolTip = $"Drag {item.Title} to dock or float"
+            };
+            grip.Paint += (_, args) => args.Graphics.DrawText(SystemFonts.Bold(), Purple, 4, 3, label);
+            PointF start = default;
+            grip.MouseDown += (_, args) => start = args.Location;
+            grip.MouseMove += (_, args) =>
+            {
+                if (dragging != null || !args.Buttons.HasFlag(MouseButtons.Primary) ||
+                    (Math.Abs(args.Location.X - start.X) < 5 && Math.Abs(args.Location.Y - start.Y) < 5)) return;
+                dragging = item;
+                dropPosition = null;
+                bool isBar = item.Home == DockPosition.Top;
+                top.Visible = isBar;
+                leftEdge.Visible = rightEdge.Visible = !isBar;
+                targets.Visible = true;
+                var data = new DataObject();
+                data.SetString(item.Title, DockDragFormat);
+                grip.DoDragDrop(data, DragEffects.Move);
+            };
+            grip.DragEnd += (_, _) =>
+            {
+                var destination = dropPosition;
+                var location = dropLocation;
+                dragging = null;
+                targets.Visible = false;
+                if (destination is { } position)
+                    Application.Instance.AsyncInvoke(() =>
+                    {
+                        if (!closingWorkspace) Place(item, position, location);
+                    });
+            };
+            return grip;
+        }
+
+        menu.Content = new Panel { Padding = new Padding(10, 0), Content = Grip(menu, "⠿  Menu Bar") };
+        toolbar.Content = new TableLayout
+        {
+            Rows = { new TableRow(Grip(toolbar, "⠿"), new TableCell(CreateExamToolbar(open), true)) }
         };
-        return () => floating?.Close();
+        examExplorer.Content = Section(Grip(examExplorer, "Exam Explorer"), explorerHost);
+        examProperties.Content = Section(Grip(examProperties, "Properties"), properties);
+        menuHost.Content = menu.Content;
+        toolbarHost.Content = toolbar.Content;
+        UpdateSidebars();
+        left.Position = DefaultExplorerHeight;
+
+        reset.Executed += (_, _) =>
+        {
+            foreach (var item in items) Place(item, item.Home, default);
+            workspace.Position = DefaultSidebarWidth;
+            left.Position = DefaultExplorerHeight;
+            Focus();
+        };
+        void ResetShortcut(object? sender, KeyEventArgs args)
+        {
+            if (args.KeyData != reset.Shortcut) return;
+            reset.Execute();
+            args.Handled = true;
+        }
+        KeyDown += (_, args) =>
+        {
+            if (menu.Window != null) ResetShortcut(this, args);
+        };
+        Closed += (_, _) =>
+        {
+            closingWorkspace = true;
+            foreach (var item in items) item.Window?.Close();
+        };
+
+        return new TableLayout
+        {
+            Spacing = new Size(0, 6),
+            Rows =
+            {
+                new TableRow(new TableCell(menuHost, true)),
+                new TableRow(new TableCell(toolbarHost, true)),
+                new TableRow(new TableCell(targets, true)),
+                new TableRow(new TableCell(new Panel { Padding = new Padding(12, 6), Content = workspace }, true)) { ScaleHeight = true },
+                new TableRow(new Panel
+                {
+                    Padding = new Padding(8, 4), BackgroundColor = Lavender,
+                    Content = new StackLayout
+                    {
+                        Orientation = Orientation.Horizontal, Spacing = 10,
+                        Items = { status, questionCount, new Label { Text = "CertExam Studio 2.0 · Gamma", TextColor = Ink } }
+                    }
+                })
+            }
+        };
     }
 
-    private Form CreateFloatingWindow(string title, Size size) => new()
+    private static Splitter CreateSidebar() => new()
     {
-        Title = $"{title} — CertExam Studio",
-        Owner = this,
-        ClientSize = size,
-        BackgroundColor = Surface
+        Orientation = Orientation.Vertical, Position = DefaultExplorerHeight,
+        Panel1MinimumSize = 130, Panel2MinimumSize = 110
     };
 }

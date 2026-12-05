@@ -71,45 +71,15 @@ public sealed partial class MainForm : Form
         preview.Executed += (_, _) => tabs.SelectedIndex = 1;
         var about = new Command { MenuText = "About CertExam Studio" };
         about.Executed += (_, _) => MessageBox.Show(this, "CertExam Studio 2.0 · Gamma");
-        var header = new Panel { Content = CreateExamToolbar(open) };
         welcome = CreateWelcome(create);
         emptyExplorer = CreateEmptyExplorer();
 
         explorer.Columns.Add(new GridColumn { DataCell = new TextBoxCell(0), AutoSize = true });
         explorer.SelectedItemChanged += (_, _) => ShowSelection(explorer.SelectedItem as ExamNode);
-        var side = new Splitter
-        {
-            Orientation = Orientation.Vertical, Position = DefaultExplorerHeight, Panel1MinimumSize = 130, Panel2MinimumSize = 110,
-            Panel1 = Section("Exam Explorer", explorerHost),
-            Panel2 = Section("Properties", properties)
-        };
         tabs.Pages.Add(new TabPage { Text = "Question and Answer", Content = questionView });
         tabs.Pages.Add(new TabPage { Text = "Student Preview", Content = candidateView });
         tabs.SelectedIndexChanged += (_, _) => LoadPreview();
-        var workspace = new Splitter
-        {
-            Orientation = Orientation.Horizontal, Position = DefaultSidebarWidth, FixedPanel = SplitterFixedPanel.Panel1,
-            Panel1MinimumSize = 210, Panel2MinimumSize = 380, Panel1 = side, Panel2 = editorHost
-        };
-        ConfigureDocking(header, side, workspace, create, open, exit, about);
-        Content = new TableLayout
-        {
-            Spacing = new Size(0, 6),
-            Rows =
-            {
-                new TableRow(new TableCell(header, scaleWidth: true)),
-                new TableRow(new TableCell(new Panel { Padding = new Padding(12, 6), Content = workspace }, scaleWidth: true)) { ScaleHeight = true },
-                new TableRow(new Panel
-                {
-                    Padding = new Padding(8, 4), BackgroundColor = Lavender,
-                    Content = new StackLayout
-                    {
-                        Orientation = Orientation.Horizontal, Spacing = 10,
-                        Items = { status, questionCount, new Label { Text = "CertExam Studio 2.0 · Gamma", TextColor = Ink } }
-                    }
-                })
-            }
-        };
+        Content = CreateDockingWorkspace(create, open, exit, about);
         ClearExam();
     }
 
@@ -249,11 +219,11 @@ public sealed partial class MainForm : Form
         Content = new Panel { BackgroundColor = Colors.White, Content = body }
     };
 
-    private static Panel Section(string title, Control body) => Card(new TableLayout
+    private static Panel Section(Control title, Control body) => Card(new TableLayout
     {
         Rows =
         {
-            new TableRow(new TableCell(new Panel { BackgroundColor = Lavender, Padding = 10, Content = Heading(title) }, true)),
+            new TableRow(new TableCell(new Panel { BackgroundColor = Lavender, Padding = 10, Content = title }, true)),
             new TableRow(new TableCell(body, true)) { ScaleHeight = true }
         }
     });
