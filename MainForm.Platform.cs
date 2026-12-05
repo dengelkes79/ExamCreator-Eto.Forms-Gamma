@@ -43,6 +43,9 @@ public sealed partial class MainForm
 
     private Button? CreateDesignerButton(JsonObject question)
     {
+        if (ExamDocument.Flag(question, "IsDropdown"))
+            return ActionButton("Open Dropdown PBQ Designer...", () => OpenDropdownDesigner(question));
+
         bool hotspot = ExamDocument.Flag(question, "IsHotArea");
         if (!hotspot && !ExamDocument.Flag(question, "IsSelectPlace")) return null;
         var edit = new Button { Text = hotspot ? "Open Hot Area PBQ Designer..." : "Open Select and Place Designer..." };

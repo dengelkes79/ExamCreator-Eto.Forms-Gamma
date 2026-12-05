@@ -35,6 +35,28 @@ public sealed partial class MainForm
             : [];
         if (question["Shuffle"] == null || ExamDocument.Flag(question, "Shuffle")) Random.Shared.Shuffle(order);
 
+        object? dropdown = null;
+        if (ExamDocument.Flag(question, "IsDropdown"))
+        {
+            int[] markers = ExamDocument.DropdownMarkers(ExamDocument.Value(question, "Stem"));
+            try
+            {
+                var data = ExamDocument.ReadDropdown(question);
+                string[] errors = data.Blanks is null
+                    ? ["Dropdown definitions are missing."]
+                    : ExamDocument.DropdownErrors(data, markers);
+                dropdown = new
+                {
+                    blanks = data.Blanks,
+                    errors = markers.Length == 0 ? errors.Prepend("Add a numbered marker such as {{1}} to the question text.").ToArray() : errors
+                };
+            }
+            catch (JsonException)
+            {
+                dropdown = new { errors = new[] { "The saved dropdown definitions could not be read." } };
+            }
+        }
+
         var initial = new
         {
             stem = ExamRichReader.SafeFragment(ExamDocument.Value(question, "StemRich"), ExamDocument.Value(question, "Stem")),
@@ -47,7 +69,8 @@ public sealed partial class MainForm
                 html = ExamRichReader.SafeFragment(index < packages?.Count ? (string?)packages[index] : null, (string?)choices[index] ?? "")
             }),
             correct = question["Correct"] as JsonArray ?? new JsonArray(),
-            choiceQuestion
+            choiceQuestion,
+            dropdown
         };
         string page = reader.ReadToEnd().Replace("/*PREVIEW_DATA*/ null", JsonSerializer.Serialize(initial), StringComparison.Ordinal);
         var browser = CreateHtmlView(page, payload =>

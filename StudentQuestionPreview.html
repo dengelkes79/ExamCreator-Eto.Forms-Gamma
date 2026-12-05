@@ -16,6 +16,10 @@ fieldset{border:0;padding:8px 0;margin:14px 0}legend{font-weight:600}
 .actions{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
 button{font:inherit;border:1px solid #322673;border-radius:6px;background:#30206e;color:white;padding:7px 12px;cursor:pointer}
 button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2px}
+.dropdown-response{font:inherit;max-width:100%;margin:2px 3px;padding:3px 5px}
+.dropdown-response.correct{border:1px solid #176339;background:#eef8f0;color:#176339;opacity:1}
+#dropdown-status{margin:10px 0}
+#feedback.dropdown-answer{background:#eff0fa;border-color:#dee2eb}
 #feedback{margin-top:16px;padding:13px;border:1px solid #e3d9ad;background:#fff9e1}h2{margin:0 0 8px;font-size:20px}
 </style>
 </head>
@@ -28,8 +32,10 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
 <p id="empty-choices" hidden>No answer choices have been entered.</p>
 <div class="actions">
   <label id="review"><input type="checkbox"> Flag for review</label>
+  <button type="button" id="check-dropdown" hidden>Check Answer</button>
   <button type="button" id="show-answer">Show Answer</button>
 </div>
+<p id="dropdown-status" role="status" hidden></p>
 <section id="feedback" hidden tabindex="-1">
   <h2>Answer and explanation</h2>
   <p id="response-summary"><strong>Your answer</strong> <span id="response"></span></p>
@@ -67,7 +73,8 @@ const choices = data.choices.map((answer, index) => {
   byId('choices').append(row);
   return {row, input, letter, correct:correct.has(answer.index)};
 });
-byId('show-answer').addEventListener('click', () => {
+if (data.dropdown) setupDropdown(data.dropdown);
+else byId('show-answer').addEventListener('click', () => {
   byId('response').textContent = choices.filter(choice => choice.input.checked).map(choice => choice.letter).join(', ') || 'Unanswered';
   byId('key').textContent = choices.filter(choice => choice.correct).map(choice => choice.letter).join(', ') || 'No correct answer set';
   for (const choice of choices) {
@@ -79,6 +86,89 @@ byId('show-answer').addEventListener('click', () => {
   byId('feedback').hidden = false;
   byId('feedback').focus();
 });
+function setupDropdown(dropdown) {
+  const prompt = byId('prompt');
+  const status = byId('dropdown-status');
+  const show = byId('show-answer');
+  const check = byId('check-dropdown');
+  const feedback = byId('feedback');
+  const selections = new Map();
+  const controls = [];
+  let showing = false;
+  status.hidden = false;
+  if (dropdown.errors.length) {
+    status.textContent = dropdown.errors.join(' ');
+    show.hidden = true;
+    return;
+  }
+
+  const blanks = new Map(dropdown.blanks.map(blank => [blank.Number, blank]));
+  const walker = document.createTreeWalker(prompt, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  let text = '';
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    nodes.push({node, start:text.length});
+    text += node.data;
+  }
+
+  // Insert from the end so offsets before each marker remain valid, even across formatting spans.
+  for (const match of Array.from(text.matchAll(/\{\{([0-9]+)\}\}/g)).reverse()) {
+    const blank = blanks.get(Number(match[1]));
+    if (!blank) continue;
+    const start = match.index;
+    const end = start + match[0].length;
+    const first = nodes.find(entry => entry.start <= start && start < entry.start + entry.node.length);
+    const last = nodes.find(entry => entry.start < end && end <= entry.start + entry.node.length);
+    const select = document.createElement('select');
+    select.className = 'dropdown-response';
+    select.setAttribute('aria-label', 'Blank ' + blank.Number);
+    select.add(new Option('— Select —', ''));
+    blank.Options.forEach((option, index) => select.add(new Option(option, String(index))));
+    select.onchange = () => {
+      if (select.value === '') selections.delete(blank.Number);
+      else selections.set(blank.Number, Number(select.value));
+      for (const control of controls)
+        if (control.blank.Number === blank.Number) control.select.value = select.value;
+      status.textContent = '';
+    };
+    const range = document.createRange();
+    range.setStart(first.node, start - first.start);
+    range.setEnd(last.node, end - last.start);
+    range.deleteContents();
+    range.insertNode(select);
+    controls.push({blank, select});
+  }
+
+  if (!controls.length) {
+    status.textContent = 'No dropdown markers were found in the displayed question.';
+    show.hidden = true;
+    return;
+  }
+  show.textContent = 'Show Answer';
+  show.setAttribute('aria-controls', 'feedback');
+  show.setAttribute('aria-expanded', 'false');
+  check.hidden = false;
+  feedback.classList.add('dropdown-answer');
+  check.onclick = () => {
+    status.textContent = controls.some(({blank}) => !selections.has(blank.Number))
+      ? 'Select an answer for every blank before checking.'
+      : controls.every(({blank}) => selections.get(blank.Number) === blank.CorrectIndex)
+        ? 'Correct answers.' : 'One or more dropdown answers are incorrect.';
+  };
+  show.onclick = () => {
+    showing = !showing;
+    feedback.hidden = !showing;
+    show.textContent = showing ? 'Hide Answer' : 'Show Answer';
+    show.setAttribute('aria-expanded', String(showing));
+    check.disabled = showing;
+    status.textContent = '';
+    for (const {blank, select} of controls) {
+      select.disabled = showing;
+      select.classList.toggle('correct', showing);
+      select.value = showing ? String(blank.CorrectIndex) : String(selections.get(blank.Number) ?? '');
+    }
+  };
+}
 document.addEventListener('click', event => {
   const link = event.target.closest('a[href]');
   if (!link) return;

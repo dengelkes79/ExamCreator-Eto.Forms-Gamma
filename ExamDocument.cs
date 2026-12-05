@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ExamCreator_Eto.Forms;
 
-internal enum NewQuestionType { SingleChoice, MultipleChoice, SelectAndPlace, Hotspot }
+internal enum NewQuestionType { SingleChoice, MultipleChoice, SelectAndPlace, Hotspot, Dropdown }
 
 internal sealed partial class ExamDocument
 {
@@ -109,6 +109,7 @@ internal sealed partial class ExamDocument
         var question = CreateChoiceDraft($"Question {index}", target, type == NewQuestionType.MultipleChoice);
         if (type == NewQuestionType.SelectAndPlace) question["IsSelectPlace"] = true;
         if (type == NewQuestionType.Hotspot) question["IsHotArea"] = true;
+        if (type == NewQuestionType.Dropdown) question["IsDropdown"] = true;
         if (!string.IsNullOrEmpty(caseId) && Entries("CaseStudies").Any(study => Value(study, "Id") == caseId))
             question["CaseStudyId"] = caseId;
         document["Questions"]!.AsArray().Add(question);
