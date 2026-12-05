@@ -57,6 +57,8 @@ public sealed partial class MainForm
         var toolbarHost = new Panel();
         var left = CreateSidebar();
         var right = CreateSidebar();
+        var leftHost = new Panel();
+        var rightHost = new Panel();
         var centerRight = new Splitter
         {
             Orientation = Orientation.Horizontal, FixedPanel = SplitterFixedPanel.Panel2,
@@ -96,23 +98,19 @@ public sealed partial class MainForm
             var leftProperties = At(examProperties, DockPosition.Left);
             var rightExplorer = At(examExplorer, DockPosition.Right);
             var rightProperties = At(examProperties, DockPosition.Right);
-            // Release any moving control before assigning it to a different native parent.
-            if (left.Panel1 != leftExplorer) left.Panel1 = null;
-            if (left.Panel2 != leftProperties) left.Panel2 = null;
-            if (right.Panel1 != rightExplorer) right.Panel1 = null;
-            if (right.Panel2 != rightProperties) right.Panel2 = null;
-            left.Panel1 = leftExplorer;
-            left.Panel2 = leftProperties;
-            right.Panel1 = rightExplorer;
-            right.Panel2 = rightProperties;
-            bool hasLeft = left.Panel1 != null || left.Panel2 != null;
-            bool hasRight = right.Panel1 != null || right.Panel2 != null;
+            // Detach both sides before moving any panel to a new native parent.
+            bool leftChanged = ClearChangedSidebar(leftHost, left, leftExplorer, leftProperties);
+            bool rightChanged = ClearChangedSidebar(rightHost, right, rightExplorer, rightProperties);
+            if (leftChanged) FillSidebar(leftHost, left, leftExplorer, leftProperties);
+            if (rightChanged) FillSidebar(rightHost, right, rightExplorer, rightProperties);
+            bool hasLeft = leftHost.Content != null;
+            bool hasRight = rightHost.Content != null;
             if (hasLeft != (workspace.Panel1 != null))
             {
                 workspaceHost.Content = null;
                 if (hasLeft)
                 {
-                    workspace.Panel1 = left;
+                    workspace.Panel1 = leftHost;
                     workspace.Panel2 = center;
                     workspaceHost.Content = workspace;
                     workspace.Position = DefaultSidebarWidth;
@@ -129,7 +127,7 @@ public sealed partial class MainForm
                 {
                     center.Content = null;
                     centerRight.Panel1 = editorHost;
-                    centerRight.Panel2 = right;
+                    centerRight.Panel2 = rightHost;
                     center.Content = centerRight;
                     centerRight.RelativePosition = DefaultSidebarWidth;
                 }
@@ -425,6 +423,34 @@ public sealed partial class MainForm
         graphics.DrawRectangle(Purple, 0.5f, 0.5f, size.Width - 1, size.Height - 1);
         graphics.DrawText(SystemFonts.Bold(), Purple, 24, isBar ? 10 : 7, item.Title);
         return image;
+    }
+
+    private static bool ClearChangedSidebar(Panel host, Splitter stack, Control? explorer, Control? properties)
+    {
+        if (explorer != null && properties != null)
+        {
+            if (host.Content == stack && stack.Panel1 == explorer && stack.Panel2 == properties)
+                return false;
+        }
+        else if (host.Content == (explorer ?? properties))
+            return false;
+
+        host.Content = null;
+        stack.Panel1 = stack.Panel2 = null;
+        return true;
+    }
+
+    private static void FillSidebar(Panel host, Splitter stack, Control? explorer, Control? properties)
+    {
+        if (explorer == null || properties == null)
+        {
+            host.Content = explorer ?? properties;
+            return;
+        }
+
+        stack.Panel1 = explorer;
+        stack.Panel2 = properties;
+        host.Content = stack;
     }
 
     private static Splitter CreateSidebar() => new()
