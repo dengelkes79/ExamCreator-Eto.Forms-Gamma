@@ -16,6 +16,7 @@ public sealed partial class MainForm
     private int autoSaveMinutes = 5;
     private bool autoSaveEnabled;
     private bool writingExam;
+    private bool choosingExamPath;
 
     private sealed record AutoSaveSettings(bool Enabled, int Minutes);
 
@@ -70,19 +71,24 @@ public sealed partial class MainForm
 
     private void SaveExamAs()
     {
-        if (exam is not { } current || writingExam) return;
-        using var dialog = new SaveFileDialog
+        if (exam is not { } current || writingExam || choosingExamPath) return;
+        choosingExamPath = true;
+        try
         {
-            FileName = current.Path == null ? "New Exam.cesx" : Path.GetFileName(current.Path)
-        };
-        dialog.Filters.Add(new FileFilter("CertExam Studio exam", ".cesx"));
-        if (dialog.ShowDialog(this) != DialogResult.Ok) return;
-        string path = dialog.FileName;
-        if (!path.EndsWith(".cesx", StringComparison.OrdinalIgnoreCase)) path += ".cesx";
-        bool replace = File.Exists(path);
-        if (replace && MessageBox.Show(this, $"Replace {Path.GetFileName(path)}?", "Save Exam As",
-            MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-        SaveWithStatus(current, () => current.SaveAs(path, overwrite: replace));
+            using var dialog = new SaveFileDialog
+            {
+                FileName = current.Path == null ? "New Exam.cesx" : Path.GetFileName(current.Path)
+            };
+            dialog.Filters.Add(new FileFilter("CertExam Studio exam", ".cesx"));
+            if (dialog.ShowDialog(this) != DialogResult.Ok || exam != current) return;
+            string path = dialog.FileName;
+            if (!path.EndsWith(".cesx", StringComparison.OrdinalIgnoreCase)) path += ".cesx";
+            bool replace = File.Exists(path);
+            if (replace && MessageBox.Show(this, $"Replace {Path.GetFileName(path)}?", "Save Exam As",
+                MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            SaveWithStatus(current, () => current.SaveAs(path, overwrite: replace));
+        }
+        finally { choosingExamPath = false; }
     }
 
     private void SaveWithStatus(ExamDocument current, Action write)
@@ -143,7 +149,7 @@ public sealed partial class MainForm
             ConfigureAutoSaveTimer();
             RememberAutoSave();
             status.Text = !autoSaveEnabled ? $"Auto Save interval set to {autoSaveMinutes} minute(s)." :
-                exam is { Path: null } ? "Auto Save is waiting for the first Save As." :
+                exam is { Path: null } ? $"Auto Save will ask for a filename in {autoSaveMinutes} minute(s)." :
                 $"Auto Save enabled every {autoSaveMinutes} minute(s).";
             dialog.Close();
         });
@@ -165,10 +171,22 @@ public sealed partial class MainForm
 
     private void TryAutoSave()
     {
-        if (!autoSaveEnabled || writingExam || exam is not { IsDirty: true } current) return;
+        if (!autoSaveEnabled || writingExam || choosingExamPath || closingWorkspace || exam is not { IsDirty: true } current) return;
         if (current.Path == null)
         {
-            status.Text = "Auto Save is waiting for the first Save As.";
+            autoSaveTimer.Stop();
+            try
+            {
+                SaveExamAs();
+                if (exam == current)
+                    status.Text = current.Path == null
+                        ? "Auto Save will ask for a filename again at the next interval."
+                        : $"Auto saved at {DateTime.Now:T}";
+            }
+            finally
+            {
+                if (!closingWorkspace) ConfigureAutoSaveTimer();
+            }
             return;
         }
 

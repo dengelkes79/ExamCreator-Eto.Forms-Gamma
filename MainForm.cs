@@ -362,7 +362,11 @@ public sealed partial class MainForm : Form
         var other = questions.Where(item => !caseIds.Contains(CaseId(item)) && !setIds.Contains(SetId(item))).ToArray();
         if (other.Length > 0) AddGroup("Other questions", "Practice Set", null, other);
 
-        if (exam != opened) questionSearch.Text = "";
+        if (exam != opened)
+        {
+            questionSearch.Text = "";
+            ConfigureAutoSaveTimer();
+        }
         exam = opened;
         examRoot = root;
         explorer.Visible = true;
