@@ -112,6 +112,60 @@ public sealed partial class MainForm
             }
         }
 
+        CommandLineSession? terminalSession = null;
+        object? terminalPreview = null;
+        if (ExamDocument.Flag(question, "IsCommandLine"))
+        {
+            try
+            {
+                var terminal = ExamDocument.ReadCommandLine(question);
+                if (terminal.Valid)
+                {
+                    terminalSession = new CommandLineSession(terminal);
+                    terminalPreview = new
+                    {
+                        terminal.Profile, terminal.Prompt, terminal.Welcome, terminal.CaseSensitive,
+                        Commands = terminal.Rules.Where(rule => rule.Required).Select(rule => rule.Command),
+                        Tokens = terminal.Rules.SelectMany(rule => rule.Tokens())
+                    };
+                }
+                else terminalPreview = new { Error = "Configure the required rules in the Command-Line PBQ Designer." };
+            }
+            catch (JsonException)
+            {
+                terminalPreview = new { Error = "The saved Command-Line rules could not be read." };
+            }
+        }
+
+        string? HandleTerminalRequest(string payload)
+        {
+            if (terminalSession is null || selected?.Data != question || tabs.SelectedIndex != 1 || payload.Length > 8192)
+                return null;
+            try
+            {
+                if (JsonNode.Parse(payload) is not JsonObject message ||
+                    message["terminalAction"] is not JsonValue action || !action.TryGetValue<string>(out var kind) ||
+                    message["requestId"] is not JsonValue request || !request.TryGetValue<int>(out int requestId))
+                    return null;
+                string output = "";
+                switch (kind)
+                {
+                    case "run" when message["command"] is JsonValue input && input.TryGetValue<string>(out var command):
+                        output = terminalSession.Run(command ?? "");
+                        break;
+                    case "reset":
+                        terminalSession.Reset();
+                        break;
+                    case "check":
+                        break;
+                    default:
+                        return null;
+                }
+                return JsonSerializer.Serialize(new { requestId, output, completed = terminalSession.Completed });
+            }
+            catch (JsonException) { return null; }
+        }
+
         string? GradeFreeText(string payload)
         {
             if (freeText is null || selected?.Data != question || tabs.SelectedIndex != 1 || payload.Length > 32768)
@@ -136,7 +190,7 @@ public sealed partial class MainForm
         {
             stem = ExamRichReader.SafeFragment(ExamDocument.Value(question, "StemRich"), ExamDocument.Value(question, "Stem")),
             explanation = ExamRichReader.SafeFragment(ExamDocument.Value(question, "ExplanationRich"),
-                ExamDocument.Value(question, "Explanation", dropdown is null && sequencing is null && matrix is null && freeTextPreview is null ? "No explanation was provided." : "")),
+                ExamDocument.Value(question, "Explanation", dropdown is null && sequencing is null && matrix is null && freeTextPreview is null && terminalPreview is null ? "No explanation was provided." : "")),
             multiple = ExamDocument.Flag(question, "MultipleSelect"),
             choices = order.Select(index => new
             {
@@ -148,7 +202,8 @@ public sealed partial class MainForm
             dropdown,
             sequencing,
             matrix,
-            freeText = freeTextPreview
+            freeText = freeTextPreview,
+            terminal = terminalPreview
         };
         string page = reader.ReadToEnd().Replace("/*PREVIEW_DATA*/ null", JsonSerializer.Serialize(initial), StringComparison.Ordinal);
         var browser = CreateHtmlView(page, payload =>
@@ -159,7 +214,7 @@ public sealed partial class MainForm
                 if (JsonNode.Parse(payload) is JsonObject message) TryOpenQuestionLink(message);
             }
             catch (JsonException) { }
-        }, out var dispose, onPreviewRequest: freeText is null ? null : GradeFreeText);
+        }, out var dispose, onPreviewRequest: terminalSession is not null ? HandleTerminalRequest : freeText is not null ? GradeFreeText : null);
         disposeStudentPreview = dispose;
         return browser;
     }

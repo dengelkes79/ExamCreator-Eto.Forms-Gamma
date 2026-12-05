@@ -19,6 +19,15 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
 .dropdown-response{font:inherit;max-width:100%;margin:2px 3px;padding:3px 5px}
 .dropdown-correct{display:inline-block;border:1px solid #176339;border-radius:4px;background:#eef8f0;color:#176339;padding:2px 6px}
 #dropdown-status,#sequence-status,#free-text-status{margin:10px 0}
+#terminal-question{margin:14px 0}
+#terminal-screen{font:15px/1.5 ui-monospace,Consolas,monospace;color:#e8f7ee;background:#151b1c;
+  border-radius:6px;min-height:12rem;max-height:23rem;overflow:auto;padding:12px;cursor:text}
+#terminal-transcript{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.terminal-prompt-line{display:flex;gap:.5ch;align-items:baseline}
+#terminal-input{font:inherit;color:inherit;background:transparent;border:0;padding:0;min-width:0;flex:1}
+#terminal-input:focus-visible{outline:1px solid #91c6a2;outline-offset:1px}
+#solved-terminal li{font-family:ui-monospace,Consolas,monospace;white-space:pre-wrap;color:#176339}
+#terminal-status{margin:10px 0}
 #free-text-question{margin:12px 0}
 #free-text-question label{display:block;font-weight:600;margin-bottom:5px}
 #free-text-input{box-sizing:border-box;font:inherit;width:min(100%, 36rem);padding:7px 9px;border:1px solid #a9b0c0;border-radius:4px}
@@ -38,7 +47,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
 .sequence-moves button{padding:3px 8px}
 .sequence-moves button:disabled,#check-sequence:disabled{opacity:.5;cursor:default}
 #solved-sequence li{background:#eef8f0;color:#176339;border-color:#a3cdb2}
-#feedback.dropdown-answer,#feedback.sequence-answer,#feedback.matrix-answer,#feedback.free-text-answer{background:#eff0fa;border-color:#dee2eb}
+#feedback.dropdown-answer,#feedback.sequence-answer,#feedback.matrix-answer,#feedback.free-text-answer,#feedback.terminal-answer{background:#eff0fa;border-color:#dee2eb}
 #feedback{margin-top:16px;padding:13px;border:1px solid #e3d9ad;background:#fff9e1}h2{margin:0 0 8px;font-size:20px}
 </style>
 </head>
@@ -58,8 +67,19 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
   <label for="free-text-input">Your answer</label>
   <input id="free-text-input" type="text" autocomplete="off" spellcheck="false">
 </div>
+<section id="terminal-question" hidden>
+  <h2 id="terminal-heading">Simulated Terminal</h2>
+  <div id="terminal-screen">
+    <pre id="terminal-transcript" role="log" aria-label="Terminal transcript"></pre>
+    <div class="terminal-prompt-line">
+      <span id="terminal-prompt" aria-hidden="true"></span>
+      <input id="terminal-input" type="text" maxlength="1000" aria-label="Terminal command" autocomplete="off" spellcheck="false">
+    </div>
+  </div>
+</section>
 <div class="actions">
   <label id="review"><input type="checkbox"> Flag for review</label>
+  <button type="button" id="reset-terminal" hidden>Clear Session</button>
   <button type="button" id="check-dropdown" hidden>Check Answer</button>
   <button type="button" id="check-sequence" hidden>Check Answer</button>
   <button type="button" id="show-answer">Show Answer</button>
@@ -67,6 +87,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
 <p id="dropdown-status" role="status" hidden></p>
 <p id="sequence-status" role="status" hidden></p>
 <p id="free-text-status" role="status" hidden></p>
+<p id="terminal-status" role="status" hidden></p>
 <section id="feedback" hidden tabindex="-1">
   <h2>Answer and explanation</h2>
   <p id="response-summary"><strong>Your answer</strong> <span id="response"></span></p>
@@ -75,6 +96,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
   <ol id="solved-sequence" hidden></ol>
   <div id="solved-matrix" class="matrix-table" hidden></div>
   <ul id="solved-free-text" hidden></ul>
+  <ol id="solved-terminal" hidden></ol>
   <div id="explanation"></div>
 </section>
 </main>
@@ -108,7 +130,8 @@ const choices = data.choices.map((answer, index) => {
   byId('choices').append(row);
   return {row, input, letter, correct:correct.has(answer.index)};
 });
-if (data.freeText) setupFreeText(data.freeText);
+if (data.terminal) setupTerminal(data.terminal);
+else if (data.freeText) setupFreeText(data.freeText);
 else if (data.matrix) setupMatrix(data.matrix);
 else if (data.sequencing) setupSequence(data.sequencing);
 else if (data.dropdown) setupDropdown(data.dropdown);
@@ -124,6 +147,143 @@ else byId('show-answer').addEventListener('click', () => {
   byId('feedback').hidden = false;
   byId('feedback').focus();
 });
+function setupTerminal(terminal) {
+  const show = byId('show-answer');
+  const check = byId('check-dropdown');
+  const reset = byId('reset-terminal');
+  const status = byId('terminal-status');
+  status.hidden = false;
+  if (terminal.Error) {
+    status.textContent = terminal.Error;
+    show.hidden = true;
+    return;
+  }
+
+  const screen = byId('terminal-screen');
+  const transcript = byId('terminal-transcript');
+  const input = byId('terminal-input');
+  const solved = byId('solved-terminal');
+  const feedback = byId('feedback');
+  const history = [];
+  let historyIndex = 0;
+  let draft = '';
+  let completion = null;
+  let requestId = 0;
+  let pending = null;
+  let showing = false;
+
+  byId('terminal-heading').textContent = terminal.Profile + ' — Simulated Terminal';
+  byId('terminal-prompt').textContent = terminal.Prompt;
+  transcript.textContent = terminal.Welcome ? terminal.Welcome + '\n' : '';
+  byId('terminal-question').hidden = false;
+  check.hidden = reset.hidden = false;
+  show.textContent = 'Show Answer';
+  show.setAttribute('aria-controls', 'feedback');
+  show.setAttribute('aria-expanded', 'false');
+  feedback.classList.add('terminal-answer');
+  feedback.querySelector('h2').textContent = 'Answer';
+  for (const command of terminal.Commands) {
+    const item = document.createElement('li');
+    item.textContent = command;
+    solved.append(item);
+  }
+  solved.hidden = false;
+
+  function setInput(value) {
+    input.value = value;
+    input.setSelectionRange(value.length, value.length);
+  }
+
+  function refreshControls() {
+    input.readOnly = showing || pending !== null;
+    check.disabled = reset.disabled = showing || pending !== null;
+    show.disabled = pending !== null;
+  }
+
+  function send(action, command) {
+    if (showing || pending !== null) return;
+    const id = ++requestId;
+    const timeout = setTimeout(() => {
+      if (pending?.requestId !== id) return;
+      pending = null;
+      refreshControls();
+      status.textContent = 'The simulator did not respond. Check the answer or clear the session before continuing.';
+    }, 5000);
+    pending = {action, command, requestId:id, timeout};
+    status.textContent = '';
+    refreshControls();
+    const message = JSON.stringify({terminalAction:action, command, requestId});
+    if (window.chrome?.webview) window.chrome.webview.postMessage(message);
+    else window.eto?.postMessage(message);
+  }
+
+  window.receivePreviewReply = reply => {
+    if (!pending || reply.requestId !== pending.requestId) return;
+    const {action, command, timeout} = pending;
+    clearTimeout(timeout);
+    pending = null;
+    if (action === 'run') {
+      const output = reply.output ? reply.output + '\n' : '';
+      transcript.append(document.createTextNode(terminal.Prompt + ' ' + command + '\n' + output));
+      history.push(command);
+      historyIndex = history.length;
+      draft = '';
+      setInput('');
+      screen.scrollTop = screen.scrollHeight;
+    } else if (action === 'reset') {
+      transcript.textContent = terminal.Welcome ? terminal.Welcome + '\n' : '';
+      history.length = historyIndex = 0;
+      draft = '';
+      setInput('');
+    } else {
+      status.textContent = reply.completed ? 'Correct: all required steps completed.' : 'Incomplete: continue the required steps.';
+    }
+    refreshControls();
+    if (action !== 'check') input.focus();
+  };
+  window.chrome?.webview?.addEventListener('message', event => window.receivePreviewReply(event.data));
+  screen.onclick = () => {
+    if (!showing && !window.getSelection()?.toString()) input.focus();
+  };
+  input.oninput = () => {
+    historyIndex = history.length;
+    draft = input.value;
+    completion = null;
+  };
+  input.onkeydown = event => {
+    if (showing || pending || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const command = input.value.trim();
+      if (!command) return;
+      completion = null;
+      send('run', command);
+    } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && history.length) {
+      event.preventDefault();
+      if (historyIndex === history.length) draft = input.value;
+      historyIndex = Math.max(0, Math.min(history.length, historyIndex + (event.key === 'ArrowUp' ? -1 : 1)));
+      setInput(history[historyIndex] ?? draft);
+      completion = null;
+    } else if (event.key === 'Tab' && !event.shiftKey && input.value.length) {
+      const normalize = value => terminal.CaseSensitive ? value : value.toLowerCase();
+      completion ??= {matches:terminal.Tokens.filter(token => normalize(token).startsWith(normalize(input.value))), index:0};
+      if (!completion.matches.length) return;
+      event.preventDefault();
+      setInput(completion.matches[completion.index++ % completion.matches.length]);
+    }
+  };
+  input.onblur = () => { completion = null; };
+  check.onclick = () => send('check');
+  reset.onclick = () => send('reset');
+  show.onclick = () => {
+    showing = !showing;
+    feedback.hidden = !showing;
+    show.textContent = showing ? 'Hide Answer' : 'Show Answer';
+    show.setAttribute('aria-expanded', String(showing));
+    refreshControls();
+  };
+}
+
 function setupFreeText(question) {
   const show = byId('show-answer');
   const check = byId('check-dropdown');
