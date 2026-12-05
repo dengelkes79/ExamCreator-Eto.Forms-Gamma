@@ -66,6 +66,7 @@ public sealed partial class MainForm
             var grid = new TableLayout { Spacing = new Size(8, 6), Padding = 12 };
             var headings = new TableRow(new Label());
             foreach (string column in draft.Columns) headings.Cells.Add(new TableCell(Heading(column)));
+            headings.Cells.Add(new TableCell(null, true));
             grid.Rows.Add(headings);
             for (int row = 0; row < draft.Rows.Length; row++)
             {
@@ -92,6 +93,8 @@ public sealed partial class MainForm
                 }
                 grid.Rows.Add(cells);
             }
+            // Give the table's extra height to a spacer instead of the last answer row.
+            grid.Rows.Add(new TableRow(new Panel()) { ScaleHeight = true });
             solutionPanel.Content = grid;
         }
 
