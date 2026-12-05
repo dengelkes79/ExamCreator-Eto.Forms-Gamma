@@ -8,6 +8,63 @@ namespace ExamCreator_Eto.Forms;
 
 public sealed partial class MainForm
 {
+    private static string ExplorerGroupTitle(ExamNode node) =>
+        node.Data is { } data ? ExamDocument.Value(data, "Title", node.Kind) : "Other questions";
+
+    private static string ExplorerQuestionType(JsonObject question) => ExamDocument.AnswerType(question) switch
+    {
+        "Single select" => "Multiple Choice (Single Select)",
+        "Multiple select" => "Multiple Choice (Multiple Select)",
+        "Dropdown" => "Fill in the Blank (Dropdown)",
+        var type => type
+    };
+
+    private Control CreatePracticeSetQuestionList(ExamDocument current, ExamNode group)
+    {
+        var questions = group.Children.OfType<ExamNode>().Where(node => node.Data != null).ToArray();
+        var grid = new GridView
+        {
+            DataStore = questions.Select(node =>
+            {
+                var question = node.Data!;
+                int objectives = ExamDocument.AssignedObjectives(question).Count;
+                return new[] { node.Name, ExplorerQuestionType(question), objectives == 0 ? "(none)" : $"{objectives} objective(s)" };
+            }).ToArray()
+        };
+        grid.Columns.Add(new GridColumn { HeaderText = "Item", DataCell = new TextBoxCell(0), Width = 180 });
+        grid.Columns.Add(new GridColumn { HeaderText = "Type", DataCell = new TextBoxCell(1), Width = 250 });
+        grid.Columns.Add(new GridColumn { HeaderText = "Section", DataCell = new TextBoxCell(2), AutoSize = true });
+
+        void OpenQuestion(int row)
+        {
+            if (row < 0 || row >= questions.Length) return;
+            ShowExam(current, questions[row].Data);
+            if (explorer.SelectedRow >= 0) explorer.ScrollToRow(explorer.SelectedRow);
+        }
+
+        grid.CellDoubleClick += (_, args) => OpenQuestion(args.Row);
+        grid.KeyDown += (_, args) =>
+        {
+            if (args.Key != Keys.Enter || grid.SelectedRow < 0) return;
+            OpenQuestion(grid.SelectedRow);
+            args.Handled = true;
+        };
+        var title = Heading($"{ExplorerGroupTitle(group)} — Questions");
+        title.Font = SystemFonts.Bold(16);
+        return new TableLayout
+        {
+            Padding = 12, Spacing = new Size(0, 10),
+            Rows =
+            {
+                new TableRow(new TableLayout
+                {
+                    Rows = { new TableRow(new TableCell(title, true), ActionButton("+ Add Question", AddQuestion)) }
+                }),
+                new TableRow(new TableCell(grid, true)) { ScaleHeight = true }
+            }
+        };
+    }
+
     private void UpdateExplorerCommands()
     {
         questionSearch.Enabled = addPracticeSet.Enabled = exam != null;

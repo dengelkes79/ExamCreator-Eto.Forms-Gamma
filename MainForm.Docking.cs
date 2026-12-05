@@ -363,7 +363,7 @@ public sealed partial class MainForm
                     Content = new StackLayout
                     {
                         Orientation = Orientation.Horizontal, Spacing = 10,
-                        Items = { status, questionCount, new Label { Text = "CertExam Studio 2.0 · Gamma", TextColor = Ink } }
+                        Items = { selectionScope, questionCount, status, new Label { Text = "CertExam Studio 2.0 · Gamma", TextColor = Ink } }
                     }
                 })
             }

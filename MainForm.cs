@@ -18,6 +18,7 @@ public sealed partial class MainForm : Form
     private readonly Panel questionView = new() { BackgroundColor = Colors.White };
     private readonly Panel candidateView = new() { BackgroundColor = Colors.White };
     private readonly Label status = new() { Text = "Ready" };
+    private readonly Label selectionScope = new() { Visible = false };
     private readonly Panel editorHost = new();
     private readonly Panel explorerHost = new();
     private readonly Label questionCount = new() { Text = "Questions: 0" };
@@ -380,6 +381,14 @@ public sealed partial class MainForm : Form
     {
         ReleaseQuestionBrowser();
         selected = node;
+        selectionScope.Text = exam is null ? "" : node switch
+        {
+            { Kind: "Practice Set" } => $"{ExplorerGroupTitle(node)} — question list",
+            { Kind: "Case Study" } => $"Case study: {ExplorerGroupTitle(node)}",
+            { Kind: "Question", Data: { } question } => $"{node.Name} — {ExplorerQuestionType(question)}",
+            _ => "Exam properties"
+        };
+        selectionScope.Visible = selectionScope.Text.Length > 0;
         UpdateExplorerCommands();
         preview.Enabled = node?.Kind == "Question";
         deleteCase.Enabled = node is { Kind: "Case Study", Data: not null };
@@ -419,7 +428,15 @@ public sealed partial class MainForm : Form
         if (node is { Kind: not "Exam" })
         {
             properties.Content = Details(("Type", node.Kind), ("Name", node.Name), ("Questions", node.Children.Count.ToString()));
-            questionView.Content = Details((node.Name, node.Data is { } data ? ExamDocument.Value(data, "Scenario") : ""));
+            if (node.Kind == "Practice Set")
+            {
+                questionView.Content = null;
+                editorHost.Content = CreatePracticeSetQuestionList(open, node);
+            }
+            else
+            {
+                questionView.Content = Details((node.Name, node.Data is { } data ? ExamDocument.Value(data, "Scenario") : ""));
+            }
             return;
         }
         ShowExamSummary(open);
