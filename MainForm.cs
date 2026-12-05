@@ -57,7 +57,7 @@ public sealed partial class MainForm : Form
         create.Executed += (_, _) => NewExam();
         addCase.Executed += (_, _) => AddCaseStudy();
         deleteCase.Executed += (_, _) => DeleteSelectedCaseStudy();
-        addChoice.Executed += (_, _) => EditChoice(null);
+        addChoice.Executed += (_, _) => AddQuestion();
         var open = new Command { MenuText = "Open Exam...", Shortcut = Application.Instance.CommonModifier | Keys.O };
         open.Executed += (_, _) => OpenExam();
         closeExam.Executed += (_, _) => { if (CanDiscardChanges()) ClearExam(); };

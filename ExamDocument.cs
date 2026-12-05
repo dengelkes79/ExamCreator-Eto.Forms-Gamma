@@ -26,12 +26,7 @@ internal sealed partial class ExamDocument
     {
         var setId = Guid.NewGuid().ToString("N");
         var set = new JsonObject { ["Id"] = setId, ["Title"] = "Exam A" };
-        var question = new JsonObject
-        {
-            ["Name"] = "Question 1", ["PracticeSetId"] = setId, ["Stem"] = "", ["Explanation"] = "",
-            ["MultipleSelect"] = false, ["Choices"] = new JsonArray(), ["Correct"] = new JsonArray(),
-            ["ObjectiveIds"] = new JsonArray(), ["Exhibits"] = new JsonArray(), ["Shuffle"] = true, ["Complexity"] = 5
-        };
+        var question = CreateChoiceDraft("Question 1", setId, multiple: false);
         var data = new JsonObject
         {
             ["SchemaVersion"] = 5, ["Name"] = name, ["Title"] = "Untitled Exam", ["Number"] = "000-000",
@@ -102,26 +97,27 @@ internal sealed partial class ExamDocument
         IsDirty = true;
     }
 
-    internal JsonObject AddChoiceQuestion(string? setId, string? caseId, string stem, string explanation,
-        bool multiple, string[] choices, int[] correct)
+    internal JsonObject AddChoiceDraft(string? setId, string? caseId, bool multiple)
     {
         var names = Questions.Select(question => Value(question, "Name")).ToHashSet(StringComparer.OrdinalIgnoreCase);
         int index = 1;
         while (names.Contains($"Question {index}")) index++;
         var sets = Entries("PracticeSets");
         string? target = sets.Any(set => Value(set, "Id") == setId) ? setId : sets.FirstOrDefault()?["Id"]?.GetValue<string>();
-        var question = new JsonObject
-        {
-            ["Name"] = $"Question {index}", ["PracticeSetId"] = target,
-            ["ObjectiveIds"] = new JsonArray(), ["Exhibits"] = new JsonArray(), ["Shuffle"] = true, ["Complexity"] = 5
-        };
+        var question = CreateChoiceDraft($"Question {index}", target, multiple);
         if (!string.IsNullOrEmpty(caseId) && Entries("CaseStudies").Any(study => Value(study, "Id") == caseId))
             question["CaseStudyId"] = caseId;
-        WriteChoices(question, stem, explanation, multiple, choices, correct);
         document["Questions"]!.AsArray().Add(question);
         IsDirty = true;
         return question;
     }
+
+    private static JsonObject CreateChoiceDraft(string name, string? setId, bool multiple) => new()
+    {
+        ["Name"] = name, ["PracticeSetId"] = setId, ["Stem"] = "", ["Explanation"] = "",
+        ["MultipleSelect"] = multiple, ["Choices"] = new JsonArray(), ["Correct"] = new JsonArray(),
+        ["ObjectiveIds"] = new JsonArray(), ["Exhibits"] = new JsonArray(), ["Shuffle"] = true, ["Complexity"] = 5
+    };
 
     internal void EditChoiceQuestion(JsonObject question, string stem, string explanation,
         bool multiple, string[] choices, int[] correct)

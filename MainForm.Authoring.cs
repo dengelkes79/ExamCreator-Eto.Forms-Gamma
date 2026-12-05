@@ -136,21 +136,50 @@ public sealed partial class MainForm
         ShowExam(current);
     }
 
-    private void EditChoice(JsonObject? question)
+    private void AddQuestion()
     {
         if (exam is not { } current) return;
-        using var dialog = new Dialog { Title = question == null ? "Add Question" : "Edit Question",
-            ClientSize = new Size(660, 620), MinimumSize = new Size(480, 450) };
         string? setId = selected?.Data is { } item ? ExamDocument.Value(item,
             selected.Kind == "Practice Set" ? "Id" : "PracticeSetId") : null;
         string? caseId = selected?.Data is { } caseItem ? ExamDocument.Value(caseItem,
             selected.Kind == "Case Study" ? "Id" : "CaseStudyId") : null;
+
+        using var dialog = new Dialog { Title = "New Question", ClientSize = new Size(410, 180) };
+        var types = new RadioButtonList
+        {
+            Orientation = Orientation.Vertical,
+            DataStore = new[] { "Multiple Choice (Single Select)", "Multiple Choice (Multiple Select)" },
+            SelectedIndex = 0
+        };
+        var create = ActionButton("Create Question", () =>
+        {
+            var question = current.AddChoiceDraft(setId, caseId, types.SelectedIndex == 1);
+            dialog.Close();
+            ShowExam(current, question);
+            status.Text = "Question added (not yet saved)";
+        });
+        var cancel = ActionButton("Cancel", dialog.Close);
+        dialog.DefaultButton = create;
+        dialog.AbortButton = cancel;
+        dialog.Content = new StackLayout
+        {
+            Padding = 14, Spacing = 10, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Items = { Heading("Choose a question type"), types, ButtonRow(create, cancel) }
+        };
+        dialog.ShowModal(explorer.ParentWindow ?? this);
+    }
+
+    private void EditChoice(JsonObject question)
+    {
+        if (exam is not { } current) return;
+        using var dialog = new Dialog { Title = "Edit Question",
+            ClientSize = new Size(660, 620), MinimumSize = new Size(480, 450) };
         var answerType = new DropDown { DataStore = new[] { "Single select", "Multiple select" },
-            SelectedIndex = question != null && ExamDocument.Flag(question, "MultipleSelect") ? 1 : 0 };
-        var stem = new TextArea { Height = 105, Text = question == null ? "" : ExamDocument.Value(question, "Stem") };
-        var explanation = new TextArea { Height = 90, Text = question == null ? "" : ExamDocument.Value(question, "Explanation") };
-        var existing = (question?["Choices"] as JsonArray)?.Select(value => (string?)value ?? "").ToArray() ?? [];
-        var key = (question?["Correct"] as JsonArray)?.Select(value => (int?)value).ToHashSet() ?? [];
+            SelectedIndex = ExamDocument.Flag(question, "MultipleSelect") ? 1 : 0 };
+        var stem = new TextArea { Height = 105, Text = ExamDocument.Value(question, "Stem") };
+        var explanation = new TextArea { Height = 90, Text = ExamDocument.Value(question, "Explanation") };
+        var existing = (question["Choices"] as JsonArray)?.Select(value => (string?)value ?? "").ToArray() ?? [];
+        var key = (question["Correct"] as JsonArray)?.Select(value => (int?)value).ToHashSet() ?? [];
         var rows = new List<(TextBox Text, CheckBox Correct, Label Letter)>();
         var choices = new StackLayout { Spacing = 5, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         var add = new Button { Text = "Add Choice" };
@@ -188,7 +217,7 @@ public sealed partial class MainForm
             RefreshLetters();
         }
 
-        int count = Math.Max(existing.Length, question == null ? 4 : 2);
+        int count = existing.Length == 0 ? 4 : Math.Max(existing.Length, 2);
         for (int i = 0; i < count; i++) AddRow(i < existing.Length ? existing[i] : "", key.Contains(i));
         add.Click += (_, _) => AddRow();
 
@@ -197,7 +226,7 @@ public sealed partial class MainForm
         content.Items.Add(Heading("Question")); content.Items.Add(stem);
         content.Items.Add(Heading("Answer choices")); content.Items.Add(choices); content.Items.Add(add);
         content.Items.Add(Heading("Explanation")); content.Items.Add(explanation);
-        var apply = new Button { Text = question == null ? "Add Question" : "Apply Changes" };
+        var apply = new Button { Text = "Apply Changes" };
         var cancel = new Button { Text = "Cancel" };
         dialog.Content = new TableLayout
         {
@@ -223,11 +252,9 @@ public sealed partial class MainForm
                     answers.Add(row.Text.Text);
                 }
                 bool multiple = answerType.SelectedIndex == 1;
-                var saved = question;
-                if (saved == null) saved = current.AddChoiceQuestion(setId, caseId, stem.Text, explanation.Text, multiple, answers.ToArray(), correct.ToArray());
-                else current.EditChoiceQuestion(saved, stem.Text, explanation.Text, multiple, answers.ToArray(), correct.ToArray());
+                current.EditChoiceQuestion(question, stem.Text, explanation.Text, multiple, answers.ToArray(), correct.ToArray());
                 dialog.Close();
-                ShowExam(current, saved);
+                ShowExam(current, question);
             }
             catch (Exception error) { MessageBox.Show(dialog, error.Message, "Could not apply question"); }
         };
