@@ -78,16 +78,12 @@ public sealed partial class MainForm
         fields.Items.Add(new Label { Text = "Description" });
         fields.Items.Add(description);
 
-        var sections = current.Entries("Sections");
-        var sectionSummary = sections.Length == 0
-            ? Details(("Sections", "This exam has no sections."))
-            : Details(sections.Select(section => (ExamDocument.Value(section, "Title", "Section"), "")).ToArray());
         return new TabControl
         {
             Pages =
             {
                 new TabPage { Text = "Properties", Content = new Scrollable { Content = fields } },
-                new TabPage { Text = "Sections", Content = sectionSummary }
+                new TabPage { Text = "Sections", Content = CreateSectionsEditor(current) }
             }
         };
     }

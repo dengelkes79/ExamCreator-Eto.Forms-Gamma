@@ -348,12 +348,7 @@ public sealed partial class MainForm : Form
             editorHost.Content = tabs;
         if (node is { Kind: "Question", Data: { } item })
         {
-            var objectiveIds = (item["ObjectiveIds"] as JsonArray)?.Select(id => (string?)id).ToHashSet() ?? [];
-            var objectives = open.Entries("Objectives").Where(objective =>
-                objectiveIds.Contains(ExamDocument.Value(objective, "Id")))
-                .Select(objective => (ExamDocument.Value(objective, "Code") + " " + ExamDocument.Value(objective, "Title")).Trim());
-            properties.Content = Details(("Question", node.Name), ("Answer type", ExamDocument.AnswerType(item)),
-                ("Exam objectives", string.Join(Environment.NewLine, objectives.DefaultIfEmpty("Unassigned"))));
+            properties.Content = CreateQuestionProperties(open, node, item);
             var body = new StackLayout { Padding = 12, Spacing = 9, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             body.Items.Add(Heading("Question"));
             body.Items.Add(new TextArea { Text = ExamDocument.Value(item, "Stem"), ReadOnly = true, Height = 155 });
@@ -393,8 +388,7 @@ public sealed partial class MainForm : Form
             questionView.Content = Details((node.Name, node.Data is { } data ? ExamDocument.Value(data, "Scenario") : ""));
             return;
         }
-        properties.Content = Details(("Selected", "Standard Exam"), ("Exam", open.Name),
-            ("Questions", open.Questions.Length.ToString()), ("Exam objectives", open.Entries("Objectives").Length.ToString()));
+        ShowExamSummary(open);
         editorHost.Content = CreateExamProperties(open);
     }
 

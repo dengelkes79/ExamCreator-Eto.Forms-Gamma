@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ExamCreator_Eto.Forms;
 
-internal sealed class ExamDocument
+internal sealed partial class ExamDocument
 {
     private readonly JsonObject document;
     internal string? Path { get; }
@@ -141,7 +141,9 @@ internal sealed class ExamDocument
         if (!reader.Read() || reader.GetInt32(0) is < 1 or > 5 ||
             JsonNode.Parse(reader.GetString(1)) is not JsonObject source || source["Questions"] is not JsonArray)
             throw new InvalidDataException("This file does not contain a supported CertExam Studio exam.");
-        return new ExamDocument(path, source);
+        var opened = new ExamDocument(path, source);
+        opened.RestoreLegacySections();
+        return opened;
     }
 
     internal bool UpdatePlacement(JsonObject question, JsonObject placement)
