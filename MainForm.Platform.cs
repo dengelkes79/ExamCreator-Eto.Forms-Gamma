@@ -30,18 +30,14 @@ public sealed partial class MainForm
 #else
         var preview = new WebView();
         disposeStudentPreview = preview.Dispose;
-        LoadPlacementPage(preview, question, authoring: false);
+        LoadPlacementPage(preview, question, question["Pbq"]!.AsObject(), authoring: false);
         return preview;
 #endif
     }
 
     private Button? CreateDesignerButton(JsonObject question)
     {
-#if ETO_WPF
         if (!ExamDocument.Flag(question, "IsSelectPlace")) return null;
-#else
-        if (!CanPreviewPlacement(question)) return null;
-#endif
         var edit = new Button { Text = "Open Select and Place Designer..." };
         edit.Click += (_, _) => OpenPlacementDesigner(question);
         return edit;
@@ -52,7 +48,7 @@ public sealed partial class MainForm
         if (exam?.UpdatePlacement(question, placement) != true) return;
         InvalidateQuestionPreview();
         RefreshExamTitle();
-        status.Text = "PBQ changes applied. Use File > Save Exam Copy to keep them.";
+        status.Text = "PBQ changes applied. Save the exam to keep them.";
     }
 
     private void OpenPlacementDesigner(JsonObject question)
@@ -64,6 +60,9 @@ public sealed partial class MainForm
         try { ApplyPlacement(question, JsonSerializer.SerializeToNode(editor.Result)!.AsObject()); }
         catch (Exception error) { MessageBox.Show(this, error.Message, "Could not apply PBQ changes"); }
 #else
+        var placement = CanPreviewPlacement(question) ? question["Pbq"]!.AsObject() : ChoosePlacementBackground();
+        if (placement is null) return;
+
         using var editor = new Dialog
         {
             Title = "Select and Place | PBQ Designer",
@@ -110,7 +109,7 @@ public sealed partial class MainForm
                 string payload = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 if (JsonNode.Parse(payload) is not JsonArray regions)
                     throw new InvalidDataException("The PBQ editor returned an invalid region list.");
-                var data = question["Pbq"]!.DeepClone().AsObject();
+                var data = placement.DeepClone().AsObject();
                 data["Objects"] = regions;
                 ApplyPlacement(question, data);
                 applied = true;
@@ -125,13 +124,45 @@ public sealed partial class MainForm
                 else apply.Enabled = cancel.Enabled = true;
             }
         };
-        editor.Shown += (_, _) => LoadPlacementPage(view, question, authoring: true);
+        editor.Shown += (_, _) => LoadPlacementPage(view, question, placement, authoring: true);
         editor.ShowModal(this);
 #endif
     }
 
 #if !ETO_WPF
-    private static void LoadPlacementPage(WebView view, JsonObject question, bool authoring)
+    private JsonObject? ChoosePlacementBackground()
+    {
+        using var picker = new OpenFileDialog { Title = "Choose Select and Place Background" };
+        picker.Filters.Add(new FileFilter("Images", ".png", ".jpg", ".jpeg", ".gif", ".bmp"));
+        if (picker.ShowDialog(this) != DialogResult.Ok) return null;
+
+        try
+        {
+            using var file = File.OpenRead(picker.FileName);
+            if (file.Length is <= 0 or > 10 * 1024 * 1024)
+                throw new InvalidDataException("Choose an image up to 10 MB.");
+            var bytes = new byte[(int)file.Length];
+            file.ReadExactly(bytes);
+            using var stream = new MemoryStream(bytes);
+            using var image = new Bitmap(stream);
+            using var png = new MemoryStream();
+            image.Save(png, ImageFormat.Png);
+            return new JsonObject
+            {
+                ["Background"] = Convert.ToBase64String(png.ToArray()),
+                ["Width"] = (double)image.Width,
+                ["Height"] = (double)image.Height,
+                ["Objects"] = new JsonArray()
+            };
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(this, error.Message, "Could Not Open Background Image");
+            return null;
+        }
+    }
+
+    private static void LoadPlacementPage(WebView view, JsonObject question, JsonObject placement, bool authoring)
     {
         using var stream = typeof(MainForm).Assembly.GetManifestResourceStream("SelectPlacePreview.html")!;
         using var reader = new StreamReader(stream);
@@ -145,7 +176,12 @@ public sealed partial class MainForm
         string html = reader.ReadToEnd()
             .Replace("__DESIGNER_TABS__", authoring ? designerTabs : "")
             .Replace("__AUTHORING__", authoring ? "true" : "false")
-            .Replace("__QUESTION_JSON__", JsonSerializer.Serialize(question));
+            .Replace("__QUESTION_JSON__", JsonSerializer.Serialize(new
+            {
+                Name = ExamDocument.Value(question, "Name"),
+                Stem = ExamDocument.Value(question, "Stem"),
+                Pbq = placement
+            }));
         view.LoadHtml(html, new Uri("about:blank"));
     }
 #endif

@@ -7,6 +7,8 @@ using Microsoft.Data.Sqlite;
 
 namespace ExamCreator_Eto.Forms;
 
+internal enum NewQuestionType { SingleChoice, MultipleChoice, SelectAndPlace }
+
 internal sealed partial class ExamDocument
 {
     private readonly JsonObject document;
@@ -97,14 +99,15 @@ internal sealed partial class ExamDocument
         IsDirty = true;
     }
 
-    internal JsonObject AddChoiceDraft(string? setId, string? caseId, bool multiple)
+    internal JsonObject AddQuestionDraft(string? setId, string? caseId, NewQuestionType type)
     {
         var names = Questions.Select(question => Value(question, "Name")).ToHashSet(StringComparer.OrdinalIgnoreCase);
         int index = 1;
         while (names.Contains($"Question {index}")) index++;
         var sets = Entries("PracticeSets");
         string? target = sets.Any(set => Value(set, "Id") == setId) ? setId : sets.FirstOrDefault()?["Id"]?.GetValue<string>();
-        var question = CreateChoiceDraft($"Question {index}", target, multiple);
+        var question = CreateChoiceDraft($"Question {index}", target, type == NewQuestionType.MultipleChoice);
+        if (type == NewQuestionType.SelectAndPlace) question["IsSelectPlace"] = true;
         if (!string.IsNullOrEmpty(caseId) && Entries("CaseStudies").Any(study => Value(study, "Id") == caseId))
             question["CaseStudyId"] = caseId;
         document["Questions"]!.AsArray().Add(question);

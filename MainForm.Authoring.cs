@@ -136,16 +136,22 @@ public sealed partial class MainForm
         string? caseId = selected?.Data is { } caseItem ? ExamDocument.Value(caseItem,
             selected.Kind == "Case Study" ? "Id" : "CaseStudyId") : null;
 
-        using var dialog = new Dialog { Title = "New Question", ClientSize = new Size(410, 180) };
+        using var dialog = new Dialog { Title = "New Question", ClientSize = new Size(410, 215) };
         var types = new RadioButtonList
         {
             Orientation = Orientation.Vertical,
-            DataStore = new[] { "Multiple Choice (Single Select)", "Multiple Choice (Multiple Select)" },
+            DataStore = new[] { "Multiple Choice (Single Select)", "Multiple Choice (Multiple Select)", "Select and Place" },
             SelectedIndex = 0
         };
         var create = ActionButton("Create Question", () =>
         {
-            var question = current.AddChoiceDraft(setId, caseId, types.SelectedIndex == 1);
+            var type = types.SelectedIndex switch
+            {
+                1 => NewQuestionType.MultipleChoice,
+                2 => NewQuestionType.SelectAndPlace,
+                _ => NewQuestionType.SingleChoice
+            };
+            var question = current.AddQuestionDraft(setId, caseId, type);
             dialog.Close();
             ShowExam(current, question);
             status.Text = "Question added (not yet saved)";
