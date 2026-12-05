@@ -51,7 +51,16 @@
   .hot-region { cursor:pointer; }
   #board[data-design] .hot-region, #board[data-hot-solution] .hot-region { border:2px solid #b6364a; }
   #board[data-hot-solution] .hot-region[aria-pressed=true], .hot-region.correct {
-    border-color:#268043; background:#26804330; }
+    border-color:#176339; background:#eef8f080; }
+  .hotspot-preview .actions:not([hidden]) { justify-content:flex-end; margin:6px 0 12px; }
+  .designer.hotspot-preview .actions { margin-inline:8px; }
+  .hotspot-preview #board { margin-inline:auto; background:white; }
+  .hotspot-preview #workspace.answer-revealed #canvas {
+    border:1px solid #dee2eb; border-radius:8px; background:#eff0fa;
+  }
+  #answer-heading { color:#2f266e; font-size:1rem; margin:0; padding:12px 16px 0; }
+  .hotspot-preview #canvas-stage { padding:16px; }
+  .designer.hotspot-preview #canvas-stage { min-height:0; }
   #board[data-design] .target { border: 2px solid #b6364a; }
   #board[data-design] .region[aria-pressed=true] { outline: 2px solid #59419c; }
   .draft-region { position: absolute; pointer-events: none; box-sizing: border-box; border: 2px dashed #59419c; }
@@ -88,7 +97,7 @@ __DESIGNER_TABS__
   <output id="zoom-level"></output>
 </div>
 <div id="workspace">
-  <div id="canvas"><div id="canvas-stage"><p id="empty-canvas" hidden></p><div id="board" aria-label="Select and Place answer area"></div></div></div>
+  <div id="canvas"><h2 id="answer-heading" hidden>Answer</h2><div id="canvas-stage"><p id="empty-canvas" hidden></p><div id="board" aria-label="Select and Place answer area"></div></div></div>
   <aside id="region-panel" aria-labelledby="region-title" hidden>
     <h2 id="region-title">Source and target regions</h2>
     <p id="design-instructions"></p>
@@ -154,6 +163,8 @@ __DESIGNER_TABS__
   if (hotspot) {
     byId('import').textContent = 'Import image';
     byId('reset').textContent = 'Reset selection';
+    byId('workspace').before(document.querySelector('.actions'));
+    reveal.setAttribute('aria-controls', 'canvas');
     document.querySelector('[data-tool=source]').textContent = 'Draw hot area';
     document.querySelector('[data-tool=target]').remove();
     document.querySelector('[data-tool=move]').textContent = 'Select / edit hot area';
@@ -512,6 +523,12 @@ __DESIGNER_TABS__
   }
 
   function render() {
+    const hotspotPreview = hotspot && mode === 'preview';
+    const answerRevealed = hotspotPreview && showing;
+    document.body.classList.toggle('hotspot-preview', hotspotPreview);
+    byId('workspace').classList.toggle('answer-revealed', answerRevealed);
+    byId('answer-heading').hidden = !answerRevealed;
+    if (hotspot) reveal.setAttribute('aria-expanded', String(answerRevealed));
     board.replaceChildren(image);
     board.toggleAttribute('data-design', mode === 'design');
     board.toggleAttribute('data-hot-solution', hotspot && mode === 'solution');
