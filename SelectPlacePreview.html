@@ -9,7 +9,7 @@
   h1 { font-size: 1.35rem; color: #30206e; }
   #stem { white-space: pre-line; max-width: 85ch; }
   #board { position: relative; max-width: 100%; outline: 1px solid #ccc2da; overflow: hidden; }
-  #board img { position: absolute; width: 100%; height: 100%; pointer-events: none; }
+  #board img, #placement-answer-board img { position: absolute; width: 100%; height: 100%; pointer-events: none; }
   .region { position: absolute; padding: 0; background: transparent; outline-offset: -2px;
     border: 2px solid transparent; border-radius: 3px; }
   .source { cursor: grab; }
@@ -58,6 +58,13 @@
   .hotspot-preview #workspace.answer-revealed #canvas {
     border:1px solid #dee2eb; border-radius:8px; background:#eff0fa;
   }
+  #placement-answer {
+    border:1px solid #dee2eb; border-radius:8px; background:#eff0fa; padding:12px 16px; margin-top:12px;
+  }
+  .designer #placement-answer { margin:6px 8px; max-height:45vh; overflow:auto; }
+  #placement-answer-heading { color:#2f266e; font-size:1rem; margin:0 0 10px; }
+  #placement-answer-board { position:relative; max-width:100%; overflow:hidden; margin-inline:auto; background:white; }
+  #placement-answer-board .target.solved { border:2px solid #176339; }
   #answer-heading { color:#2f266e; font-size:1rem; margin:0; padding:12px 16px 0; }
   .hotspot-preview #canvas-stage { padding:16px; }
   .designer.hotspot-preview #canvas-stage { min-height:0; }
@@ -122,6 +129,10 @@ __DESIGNER_TABS__
   <button id="show">Show Answer</button>
 </div>
 <p id="status" role="status"></p>
+<section id="placement-answer" aria-labelledby="placement-answer-heading" hidden>
+  <h2 id="placement-answer-heading">Answer</h2>
+  <div id="placement-answer-board"></div>
+</section>
 <div id="region-menu" role="menu" aria-label="Region actions" hidden>
   <button id="region-menu-delete" type="button" role="menuitem">Delete</button>
 </div>
@@ -159,12 +170,12 @@ __DESIGNER_TABS__
   let showing = false;
   let gesture = null;
 
+  reveal.setAttribute('aria-controls', hotspot ? 'canvas' : 'placement-answer');
   byId('question-name').textContent = question.Name || (hotspot ? 'Hotspot' : 'Select and Place');
   if (hotspot) {
     byId('import').textContent = 'Import image';
     byId('reset').textContent = 'Reset selection';
     byId('workspace').before(document.querySelector('.actions'));
-    reveal.setAttribute('aria-controls', 'canvas');
     document.querySelector('[data-tool=source]').textContent = 'Draw hot area';
     document.querySelector('[data-tool=target]').remove();
     document.querySelector('[data-tool=move]').textContent = 'Select / edit hot area';
@@ -423,10 +434,14 @@ __DESIGNER_TABS__
 
   function drawTarget(target) {
     const button = targetButtons.get(target.Id);
-    const id = mode === 'solution' || showing ? target.CorrectSourceId : placed.get(target.Id);
-    const source = sources().find(item => item.Id === id);
-    button.replaceChildren();
-    button.setAttribute('aria-label', target.Label + ': ' + (source?.Label ?? 'empty'));
+    const id = mode === 'solution' ? target.CorrectSourceId : placed.get(target.Id);
+    paintTarget(button, target, id);
+  }
+
+  function paintTarget(element, target, sourceId) {
+    const source = sources().find(item => item.Id === sourceId);
+    element.replaceChildren();
+    element.setAttribute('aria-label', target.Label + ': ' + (source?.Label ?? 'empty'));
     if (!source) return;
     const crop = document.createElement('span');
     crop.className = 'crop';
@@ -435,7 +450,23 @@ __DESIGNER_TABS__
     setBounds(fragment, {X:-source.X / source.Width * width, Y:-source.Y / source.Height * height,
       Width:width / source.Width * width, Height:height / source.Height * height});
     crop.append(fragment);
-    button.append(crop);
+    element.append(crop);
+  }
+
+  function renderPlacementAnswer() {
+    const solvedBoard = byId('placement-answer-board');
+    solvedBoard.style.width = width + 'px';
+    solvedBoard.style.aspectRatio = width + ' / ' + height;
+    solvedBoard.replaceChildren(image.cloneNode());
+    for (const target of targets()) {
+      const region = document.createElement('div');
+      region.className = 'region target';
+      region.setAttribute('role', 'img');
+      region.classList.toggle('solved', sources().some(source => source.Id === target.CorrectSourceId));
+      setBounds(region, target);
+      paintTarget(region, target, target.CorrectSourceId);
+      solvedBoard.append(region);
+    }
   }
 
   function place(target, id) {
@@ -528,7 +559,10 @@ __DESIGNER_TABS__
     document.body.classList.toggle('hotspot-preview', hotspotPreview);
     byId('workspace').classList.toggle('answer-revealed', answerRevealed);
     byId('answer-heading').hidden = !answerRevealed;
-    if (hotspot) reveal.setAttribute('aria-expanded', String(answerRevealed));
+    const placementRevealed = !hotspot && mode === 'preview' && showing;
+    byId('placement-answer').hidden = !placementRevealed;
+    if (placementRevealed) renderPlacementAnswer();
+    reveal.setAttribute('aria-expanded', String(answerRevealed || placementRevealed));
     board.replaceChildren(image);
     board.toggleAttribute('data-design', mode === 'design');
     board.toggleAttribute('data-hot-solution', hotspot && mode === 'solution');
@@ -732,7 +766,7 @@ __DESIGNER_TABS__
   };
   reveal.onclick = () => {
     showing = !showing;
-    selected = null;
+    if (hotspot) selected = null;
     render();
     status.textContent = showing ? 'Showing the authored solution.' : hotspot ? 'Your selection restored.' : 'Your placements restored.';
   };

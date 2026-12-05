@@ -14,31 +14,19 @@ namespace ExamCreator_Eto.Forms;
 
 public sealed partial class MainForm
 {
-    private static bool CanPreviewPlacement(JsonObject question) =>
-        ExamDocument.Flag(question, "IsSelectPlace") && question["Pbq"] is JsonObject data &&
-        !string.IsNullOrEmpty(ExamDocument.Value(data, "Background"));
-
     private Control? CreateCandidate(JsonObject question)
     {
-        if (ExamDocument.Flag(question, "IsHotArea") && question["HotArea"] is JsonObject hotArea &&
-            !string.IsNullOrEmpty(ExamDocument.Value(hotArea, "Background")))
-        {
-            var browser = CreateHtmlView(BuildPlacementPage(question, hotArea, authoring: false), null, out var dispose);
-            disposeStudentPreview = dispose;
-            return browser;
-        }
-        if (!CanPreviewPlacement(question)) return null;
-#if ETO_WPF
-        var data = question["Pbq"]!.Deserialize<SelectPlaceData>()!;
-        var preview = new NativeControlHost(new SelectPlacePlacementView(data, authoring: false));
-        disposeStudentPreview = preview.Dispose;
-        return preview;
-#else
-        var preview = new WebView();
-        disposeStudentPreview = preview.Dispose;
-        LoadPlacementPage(preview, question, question["Pbq"]!.AsObject(), authoring: false);
-        return preview;
-#endif
+        JsonObject? placement = null;
+        if (ExamDocument.Flag(question, "IsHotArea"))
+            placement = question["HotArea"] as JsonObject;
+        else if (ExamDocument.Flag(question, "IsSelectPlace"))
+            placement = question["Pbq"] as JsonObject;
+        if (placement is null || string.IsNullOrEmpty(ExamDocument.Value(placement, "Background")))
+            return null;
+
+        var browser = CreateHtmlView(BuildPlacementPage(question, placement, authoring: false), null, out var dispose);
+        disposeStudentPreview = dispose;
+        return browser;
     }
 
     private Button? CreateDesignerButton(JsonObject question)
