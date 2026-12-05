@@ -17,7 +17,7 @@ fieldset{border:0;padding:8px 0;margin:14px 0}legend{font-weight:600}
 button{font:inherit;border:1px solid #322673;border-radius:6px;background:#30206e;color:white;padding:7px 12px;cursor:pointer}
 button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2px}
 .dropdown-response{font:inherit;max-width:100%;margin:2px 3px;padding:3px 5px}
-.dropdown-response.correct{border:1px solid #176339;background:#eef8f0;color:#176339;opacity:1}
+.dropdown-correct{display:inline-block;border:1px solid #176339;border-radius:4px;background:#eef8f0;color:#176339;padding:2px 6px}
 #dropdown-status{margin:10px 0}
 #feedback.dropdown-answer{background:#eff0fa;border-color:#dee2eb}
 #feedback{margin-top:16px;padding:13px;border:1px solid #e3d9ad;background:#fff9e1}h2{margin:0 0 8px;font-size:20px}
@@ -40,6 +40,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #408e85;outline-offset:2p
   <h2>Answer and explanation</h2>
   <p id="response-summary"><strong>Your answer</strong> <span id="response"></span></p>
   <p id="answer-summary"><strong>Correct answer</strong> <span id="key"></span></p>
+  <div id="solved-prompt" hidden></div>
   <div id="explanation"></div>
 </section>
 </main>
@@ -121,6 +122,7 @@ function setupDropdown(dropdown) {
     const last = nodes.find(entry => entry.start < end && end <= entry.start + entry.node.length);
     const select = document.createElement('select');
     select.className = 'dropdown-response';
+    select.dataset.blank = String(blank.Number);
     select.setAttribute('aria-label', 'Blank ' + blank.Number);
     select.add(new Option('— Select —', ''));
     blank.Options.forEach((option, index) => select.add(new Option(option, String(index))));
@@ -149,6 +151,19 @@ function setupDropdown(dropdown) {
   show.setAttribute('aria-expanded', 'false');
   check.hidden = false;
   feedback.classList.add('dropdown-answer');
+  feedback.querySelector('h2').textContent = 'Answer';
+  const solvedPrompt = byId('solved-prompt');
+  const solution = prompt.cloneNode(true);
+  for (const element of solution.querySelectorAll('[id]')) element.removeAttribute('id');
+  for (const select of solution.querySelectorAll('select[data-blank]')) {
+    const blank = blanks.get(Number(select.dataset.blank));
+    const answer = document.createElement('span');
+    answer.className = 'dropdown-correct';
+    answer.textContent = blank.Options[blank.CorrectIndex];
+    select.replaceWith(answer);
+  }
+  solvedPrompt.replaceChildren(...solution.childNodes);
+  solvedPrompt.hidden = false;
   check.onclick = () => {
     status.textContent = controls.some(({blank}) => !selections.has(blank.Number))
       ? 'Select an answer for every blank before checking.'
@@ -162,11 +177,7 @@ function setupDropdown(dropdown) {
     show.setAttribute('aria-expanded', String(showing));
     check.disabled = showing;
     status.textContent = '';
-    for (const {blank, select} of controls) {
-      select.disabled = showing;
-      select.classList.toggle('correct', showing);
-      select.value = showing ? String(blank.CorrectIndex) : String(selections.get(blank.Number) ?? '');
-    }
+    for (const {select} of controls) select.disabled = showing;
   };
 }
 document.addEventListener('click', event => {

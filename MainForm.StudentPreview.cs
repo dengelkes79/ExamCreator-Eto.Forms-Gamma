@@ -61,7 +61,7 @@ public sealed partial class MainForm
         {
             stem = ExamRichReader.SafeFragment(ExamDocument.Value(question, "StemRich"), ExamDocument.Value(question, "Stem")),
             explanation = ExamRichReader.SafeFragment(ExamDocument.Value(question, "ExplanationRich"),
-                ExamDocument.Value(question, "Explanation", "No explanation was provided.")),
+                ExamDocument.Value(question, "Explanation", dropdown is null ? "No explanation was provided." : "")),
             multiple = ExamDocument.Flag(question, "MultipleSelect"),
             choices = order.Select(index => new
             {
