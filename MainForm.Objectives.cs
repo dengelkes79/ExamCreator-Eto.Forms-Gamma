@@ -139,13 +139,8 @@ public sealed partial class MainForm
         return info;
     }
 
-    private void EditObjectiveCatalog(ExamDocument current, JsonObject? initialSection = null)
+    private void EditObjectiveCatalog(ExamDocument current, JsonObject? initialSection = null, Window? owner = null)
     {
-        if (current.Sections.Length == 0)
-        {
-            MessageBox.Show(this, "Create a section from the exam’s Sections tab before adding objectives.");
-            return;
-        }
         using var dialog = new Dialog { Title = "Manage Exam Sections and Objectives", ClientSize = new Size(810, 490) };
         var draft = current.Objectives.Select(objective => objective.DeepClone().AsObject()).ToList();
         var tree = new TreeGridView { ShowHeader = false };
@@ -212,7 +207,8 @@ public sealed partial class MainForm
             update.Enabled = delete.Enabled = objective != null;
         }
         tree.SelectedItemChanged += (_, _) => ShowObjective();
-        Reload(initialSection == null ? ExamDocument.Value(current.Sections[0], "Title") : ExamDocument.Value(initialSection, "Title"));
+        var sectionToSelect = initialSection ?? current.Sections.FirstOrDefault();
+        Reload(sectionToSelect == null ? "" : ExamDocument.Value(sectionToSelect, "Title"));
         ShowObjective();
         var save = ActionButton("Save Catalog", () =>
         {
@@ -228,6 +224,8 @@ public sealed partial class MainForm
             Items = { Heading("Section / domain"), domain, Heading("Objective code"), code,
                 Heading("Objective description"), description, add, update, delete }
         };
+        if (sectionToSelect == null)
+            editor.Items.Add(new Label { Text = "Create a section in the exam’s Sections tab to add objectives.", Wrap = WrapMode.Word });
         dialog.Content = new TableLayout
         {
             Padding = 12, Spacing = new Size(10, 8),
@@ -235,7 +233,7 @@ public sealed partial class MainForm
                 new TableRow(new TableCell(tree, true), editor) { ScaleHeight = true },
                 new TableRow(ButtonRow(save, cancel)) }
         };
-        dialog.ShowModal(this);
+        dialog.ShowModal(owner ?? this);
     }
 
     private void AssignObjectives(ExamDocument current, JsonObject question)

@@ -76,6 +76,15 @@ public sealed partial class MainForm : Form
 
         explorer.Columns.Add(new GridColumn { DataCell = new TextBoxCell(0), AutoSize = true });
         explorer.SelectedItemChanged += (_, _) => ShowSelection(explorer.SelectedItem as ExamNode);
+        explorer.CellDoubleClick += (_, args) =>
+        {
+            if (exam is not { } current || args.Item is not ExamNode { Kind: "Exam" } root) return;
+            int page = (editorHost.Content as TabControl)?.SelectedIndex ?? 0;
+            EditObjectiveCatalog(current, owner: explorer.ParentWindow);
+            ShowSelection(root);
+            if (editorHost.Content is TabControl examTabs)
+                examTabs.SelectedIndex = page;
+        };
         tabs.Pages.Add(new TabPage { Text = "Question and Answer", Content = questionView });
         tabs.Pages.Add(new TabPage { Text = "Student Preview", Content = candidateView });
         tabs.SelectedIndexChanged += (_, _) => LoadPreview();
