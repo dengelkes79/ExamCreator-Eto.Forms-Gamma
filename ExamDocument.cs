@@ -120,9 +120,25 @@ internal sealed partial class ExamDocument
     private static JsonObject CreateChoiceDraft(string name, string? setId, bool multiple) => new()
     {
         ["Name"] = name, ["PracticeSetId"] = setId, ["Stem"] = "", ["Explanation"] = "",
-        ["MultipleSelect"] = multiple, ["Choices"] = new JsonArray(), ["Correct"] = new JsonArray(),
+        ["MultipleSelect"] = multiple, ["Choices"] = BlankChoices(), ["Correct"] = new JsonArray(),
         ["ObjectiveIds"] = new JsonArray(), ["Exhibits"] = new JsonArray(), ["Shuffle"] = true, ["Complexity"] = 5
     };
+
+    private static JsonArray BlankChoices() => new("", "", "", "");
+
+    private string SerializeForExamFile()
+    {
+        // Alpha requires at least one choice slot on every non-PDF question, including PBQs.
+        static bool NeedsChoiceSlots(JsonObject question) =>
+            question["Choices"] is JsonArray { Count: 0 } && string.IsNullOrWhiteSpace(Value(question, "PdfOrigin"));
+
+        if (!Questions.Any(NeedsChoiceSlots)) return document.ToJsonString();
+
+        var copy = document.DeepClone().AsObject();
+        foreach (var question in copy["Questions"]!.AsArray().OfType<JsonObject>().Where(NeedsChoiceSlots))
+            question["Choices"] = BlankChoices();
+        return copy.ToJsonString();
+    }
 
     internal static ExamDocument Open(string path)
     {
@@ -259,7 +275,7 @@ internal sealed partial class ExamDocument
                 command.CommandText = Path == null
                     ? "INSERT INTO exam_document (id, schema_version, payload) VALUES (1, 5, $payload)"
                     : "UPDATE exam_document SET payload = $payload WHERE id = 1";
-                command.Parameters.AddWithValue("$payload", document.ToJsonString());
+                command.Parameters.AddWithValue("$payload", SerializeForExamFile());
                 if (command.ExecuteNonQuery() != 1) throw new IOException("Could not save the exam copy.");
             }
 
