@@ -72,7 +72,9 @@ internal sealed partial class NetworkTopologyDesigner
             {
                 string key = (string)device["Id"]!;
                 var terminal = new GtkDeviceConsole(() => (string)RunLab("Prompt", key)!,
-                    command => ExecuteDesignerCommand(device, command));
+                    command => ExecuteDesignerCommand(device, command),
+                    prefix => (string?)RunLab("CommandHelp", key, prefix),
+                    input => (string)RunLab("CompleteCommand", key, input)!);
                 tabs.Pages.Add(new TabPage { Text = (string?)device["Name"], Content = terminal });
                 return terminal;
             }).ToArray();

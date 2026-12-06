@@ -192,7 +192,9 @@ internal sealed class GtkNetworkLabDialog : Dialog
         if (!consoles.TryGetValue(current.id, out var console))
             consoles[current.id] = console = new GtkDeviceConsole(
                 () => (string)Run("Prompt", current.id)!,
-                command => (string)Run("Execute", current.id, command)!);
+                command => (string)Run("Execute", current.id, command)!,
+                prefix => (string?)Run("CommandHelp", current.id, prefix),
+                input => (string)Run("CompleteCommand", current.id, input)!);
         consoleHost.Content = console;
         console.UpdatePrompt();
         if (Visible) console.FocusInput();

@@ -12,6 +12,8 @@ internal sealed class GtkDeviceConsole : Panel
     private readonly List<string> history = new();
     private readonly Func<string> getPrompt;
     private readonly Func<string, string> execute;
+    private readonly Func<string, string?> commandHelp;
+    private readonly Func<string, string> complete;
     private string transcript = "";
     private string prompt = "";
     private string input = "";
@@ -19,15 +21,40 @@ internal sealed class GtkDeviceConsole : Panel
     private int historyIndex;
     private bool rendering;
 
-    internal GtkDeviceConsole(Func<string> getPrompt, Func<string, string> execute)
+    internal GtkDeviceConsole(Func<string> getPrompt, Func<string, string> execute,
+        Func<string, string?> commandHelp, Func<string, string> complete)
     {
         this.getPrompt = getPrompt;
         this.execute = execute;
+        this.commandHelp = commandHelp;
+        this.complete = complete;
         StyleTerminal(terminal);
         terminal.TextChanged += (_, _) => ReadInput();
         terminal.KeyDown += (_, e) =>
         {
-            if (e.Key == Keys.Enter)
+            if ((e.KeyChar == '?' || (e.Key == Keys.Slash && e.Modifiers.HasFlag(Keys.Shift))) &&
+                !IsSecret && ShowHelp(Math.Clamp(terminal.CaretIndex - Prefix.Length, 0, input.Length)))
+            {
+                e.Handled = true;
+            }
+            else if (e.Key == Keys.Tab && !IsSecret && terminal.CaretIndex == terminal.Text.Length)
+            {
+                e.Handled = true;
+                input = complete(input);
+                Render();
+            }
+            else if (e.Key == Keys.Z && e.Modifiers.HasFlag(Keys.Control) &&
+                     prompt.Contains("(config", StringComparison.OrdinalIgnoreCase))
+            {
+                e.Handled = true;
+                transcript += prompt + " " + input + "^Z" + Environment.NewLine;
+                input = "";
+                string response = execute("end");
+                if (!string.IsNullOrWhiteSpace(response)) transcript += response.TrimEnd() + Environment.NewLine;
+                prompt = getPrompt();
+                Render();
+            }
+            else if (e.Key == Keys.Enter)
             {
                 e.Handled = true;
                 Submit();
@@ -111,6 +138,8 @@ internal sealed class GtkDeviceConsole : Panel
         string edited = text[prefix.Length..].Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
         if (!IsSecret)
         {
+            int mark = Math.Clamp(terminal.CaretIndex - prefix.Length - 1, 0, input.Length);
+            if (edited == input.Insert(mark, "?") && ShowHelp(mark)) return;
             input = edited;
             if (text != prefix + input) Render();
             return;
@@ -125,6 +154,17 @@ internal sealed class GtkDeviceConsole : Panel
                previous[^(suffix + 1)] == edited[^(suffix + 1)]) suffix++;
         input = input[..start] + edited.Substring(start, edited.Length - start - suffix) + input[(input.Length - suffix)..];
         Render();
+    }
+
+    private bool ShowHelp(int caret)
+    {
+        string query = input[..caret];
+        string? response = commandHelp(query);
+        if (response == null) return false;
+        transcript += prompt + " " + query + "?" + Environment.NewLine + response.TrimEnd() + Environment.NewLine;
+        Render();
+        terminal.CaretIndex = Prefix.Length + caret;
+        return true;
     }
 
     private void NavigateHistory(int direction)
