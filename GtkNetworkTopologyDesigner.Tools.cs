@@ -13,6 +13,7 @@ internal sealed partial class NetworkTopologyDesigner
 {
     private object? lab;
     private readonly Dictionary<string, Form> consoleWindows = new(StringComparer.Ordinal);
+    private readonly List<(string Id, GtkDeviceConsole Console)> consoleListeners = new();
     private readonly UITimer simulationTimer = new() { Interval = 0.25 };
     private const int Realtime = 0;
     private const int Paused = 1;
@@ -51,8 +52,7 @@ internal sealed partial class NetworkTopologyDesigner
                 {
                     EnsureLab();
                     if (previous == Stopped) RunLab("StartAll");
-                    RunLab("Tick");
-                    RefreshLinkLights();
+                    TickDesigner();
                 }
                 toolStatus.Text = "Simulation running in realtime.";
             }
@@ -63,8 +63,7 @@ internal sealed partial class NetworkTopologyDesigner
     {
         EnsureLab();
         ChangeSimulationMode(Paused);
-        RunLab("Tick");
-        RefreshLinkLights();
+        TickDesigner();
     });
     private bool insertLabel;
 
@@ -88,8 +87,7 @@ internal sealed partial class NetworkTopologyDesigner
             {
                 try
                 {
-                    RunLab("Tick");
-                    RefreshLinkLights();
+                    TickDesigner();
                 }
                 catch (Exception error)
                 {
@@ -114,6 +112,28 @@ internal sealed partial class NetworkTopologyDesigner
         canvas.LinkStates = JsonNode.Parse(json)!["links"]!.AsArray().ToDictionary(
             link => (string)link!["id"]!, link => (bool)link!["up"]!);
         canvas.Invalidate();
+    }
+
+    private void TickDesigner()
+    {
+        if (lab?.GetType().GetMethod("TickWithConsoles") is { } tick)
+            tick.Invoke(lab, new object[] { consoleListeners.Select(listener => listener.Id).Distinct().ToArray() });
+        else
+            RunLab("Tick");
+        RefreshLinkLights();
+        PollConsoleSyslog();
+    }
+
+    private void PollConsoleSyslog()
+    {
+        if (lab == null) return;
+        var drain = lab.GetType().GetMethod("DrainConsoleSyslog");
+        if (drain == null) return;
+        foreach (var group in consoleListeners.GroupBy(listener => listener.Id))
+        {
+            var messages = (string)drain.Invoke(lab, new object[] { group.Key })!;
+            foreach (var listener in group) listener.Console.AppendSyslog(messages);
+        }
     }
 
     private void CloseConsoles()
@@ -155,7 +175,7 @@ internal sealed partial class NetworkTopologyDesigner
                     prefix => (string?)RunLab("CommandHelp", key, prefix),
                     input => (string)RunLab("CompleteCommand", key, input)!);
                 if (consoles.Length > 1) tabs.Pages.Add(new TabPage { Text = (string?)device["Name"], Content = terminal });
-                return terminal;
+                return (Id: key, Console: terminal);
             }).ToArray();
             var settings = Button("Device Settings…", () =>
             {
@@ -188,23 +208,25 @@ internal sealed partial class NetworkTopologyDesigner
                 Padding = 8,
                 Spacing = 6,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Items = { new StackLayoutItem(terminalViews.Length == 1 ? terminalViews[0] : tabs, true), footer }
+                Items = { new StackLayoutItem(terminalViews.Length == 1 ? terminalViews[0].Console : tabs, true), footer }
             };
             var updates = new UITimer { Interval = 0.5 };
-            updates.Elapsed += (_, _) => { foreach (var terminal in terminalViews) terminal.UpdatePrompt(); };
-            window.Shown += (_, _) => { terminalViews[0].FocusInput(); updates.Start(); };
+            updates.Elapsed += (_, _) => { foreach (var terminal in terminalViews) terminal.Console.UpdatePrompt(); };
+            window.Shown += (_, _) => { terminalViews[0].Console.FocusInput(); updates.Start(); };
             window.Closing += (_, _) =>
             {
                 updates.Stop();
-                foreach (var terminal in terminalViews) terminal.StopScrolling();
+                foreach (var terminal in terminalViews) terminal.Console.StopScrolling();
             };
             window.Closed += (_, _) =>
             {
                 consoleWindows.Remove(windowKey);
+                foreach (var terminal in terminalViews) consoleListeners.Remove(terminal);
                 updates.Dispose();
             };
             consoleWindows.Add(windowKey, window);
             window.Show();
+            consoleListeners.AddRange(terminalViews);
         });
     }
 

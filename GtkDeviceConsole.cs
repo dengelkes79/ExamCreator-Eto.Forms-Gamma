@@ -128,6 +128,15 @@ internal sealed class GtkDeviceConsole : Panel
         Render();
     }
 
+    internal void AppendSyslog(string messages)
+    {
+        if (string.IsNullOrWhiteSpace(messages)) return;
+        int caret = Math.Clamp(terminal.CaretIndex - Prefix.Length, 0, input.Length);
+        transcript += messages.TrimEnd() + Environment.NewLine;
+        Render();
+        terminal.CaretIndex = Prefix.Length + caret;
+    }
+
     private void ReadInput()
     {
         if (rendering) return;

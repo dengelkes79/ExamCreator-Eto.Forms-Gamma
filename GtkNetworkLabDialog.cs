@@ -153,7 +153,17 @@ internal sealed class GtkNetworkLabDialog : Form
 
         timer.Elapsed += (_, _) =>
         {
-            try { Run("Tick"); RefreshDevices(); }
+            try
+            {
+                if (lab.GetType().GetMethod("TickWithConsoles") is { } tick)
+                    tick.Invoke(lab, new object[] { consoles.Keys.ToArray() });
+                else
+                    Run("Tick");
+                RefreshDevices();
+                if (lab.GetType().GetMethod("DrainConsoleSyslog") is { } drain)
+                    foreach (var (id, console) in consoles)
+                        console.AppendSyslog((string)drain.Invoke(lab, new object[] { id })!);
+            }
             catch (Exception error)
             {
                 timer.Stop();
