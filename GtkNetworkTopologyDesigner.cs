@@ -9,7 +9,7 @@ using Eto.Forms;
 
 namespace ExamCreator_Eto.Forms;
 
-internal sealed class NetworkTopologyDesigner : Dialog
+internal sealed partial class NetworkTopologyDesigner : Dialog
 {
     private sealed record Endpoint(string DeviceId, string Port, string Caption);
 
@@ -54,6 +54,23 @@ internal sealed class NetworkTopologyDesigner : Dialog
         var select = Button("Select / Move", () => SetTool(null, false));
         var wire = Button("Draw Cable", () => SetTool(null, true));
         var fit = Button("Fit", canvas.Fit);
+        var insert = Button("Insert Text", () =>
+        {
+            SetTool(null, false);
+            insertLabel = true;
+            toolStatus.Text = "Click empty canvas space to place a text label.";
+        });
+        var start = Button("Start All Devices", () => Edit(() => { EnsureLab(); RunLab("StartAll"); }));
+        var consoles = Button("Open All Consoles", () => OpenConsoles(null));
+        var analyzer = Button("Routing Analyzer", ShowRoutingAnalyzer);
+        var step = Button("Step", () => Edit(() => { EnsureLab(); simulationMode.SelectedIndex = 1; RunLab("Tick"); RefreshLinkLights(); }));
+        var grading = Button("PBQ Grading Rules", EditGradingRules);
+        var starter = Button("Set Student Starter", () => Edit(() =>
+        {
+            Call("Validate", working.ToJsonString());
+            Replace("CaptureStarter", working.ToJsonString());
+            toolStatus.Text = "Current device configurations captured as the student starter.";
+        }));
         var save = Button("Save Topology", () => Edit(() =>
         {
             Call("Validate", working.ToJsonString());
@@ -65,25 +82,42 @@ internal sealed class NetworkTopologyDesigner : Dialog
 
         canvas.PlaceDevice += point => Edit(() => PlaceSelectedComponent(point));
         canvas.DeviceClicked += PickCableDevice;
+        canvas.DeviceActivated += id => { if (!insertLabel) OpenConsoles(id); };
+        canvas.CanvasClicked += PlaceLabel;
+        ConfigureSimulation();
         connect.Click += (_, _) => Edit(ConnectSelectedInterfaces);
         from.SelectedIndexChanged += (_, _) => UpdateConnectButton();
         to.SelectedIndexChanged += (_, _) => UpdateConnectButton();
         family.SelectedIndexChanged += (_, _) => RefreshIpMap();
 
-        var palette = new StackLayout
+        var filter = new TextBox { PlaceholderText = "Search components…" };
+        var components = new StackLayout { Spacing = 3, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        (string Label, string Kind)[] catalog =
+        [
+            ("Router", "Router"), ("Switch", "Switch"), ("Cisco ASA", "Firewall"), ("PC", "Workstation"),
+            ("IP Phone", "IPPhone"), ("Call Manager", "CallManager"), ("Server", "Server"),
+            ("Database", "Database"), ("Monitoring", "Monitoring"), ("Cloud", "Cloud"), ("Backup", "Backup"),
+            ("Wireless Access Point", "WirelessAP"), ("Layer 3 Switch", "Layer3Switch")
+        ];
+        var componentButtons = catalog.Select(item => PaletteButton(item.Label, item.Kind)).ToArray();
+        foreach (var button in componentButtons) components.Items.Add(button);
+        filter.TextChanged += (_, _) =>
         {
-            Width = 176, Spacing = 6, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Items =
+            foreach (var button in componentButtons)
+                button.Visible = button.Text.Contains(filter.Text ?? "", StringComparison.OrdinalIgnoreCase);
+        };
+        var palette = new TableLayout
+        {
+            Width = 216, Spacing = new Size(4, 5),
+            Rows =
             {
-                Heading("Components"),
-                PaletteButton("Router", "Router"),
-                PaletteButton("Switch", "Switch"),
-                PaletteButton("PC", "Workstation"),
-                new Label { Text = "Device name" },
-                name
+                new TableRow(Heading("Components")),
+                new TableRow(new TableCell(filter, true)),
+                new TableRow(new TableCell(new Scrollable { Content = components, Border = BorderType.None }, true)) { ScaleHeight = true },
+                new TableRow(new Label { Text = "Device name" }),
+                new TableRow(new TableCell(name, true))
             }
         };
-
         var inspector = new TableLayout
         {
             Width = 292, Spacing = new Size(6, 6),
@@ -109,7 +143,13 @@ internal sealed class NetworkTopologyDesigner : Dialog
                 new TableRow(new TableLayout
                 {
                     Spacing = new Size(6, 0),
-                    Rows = { new TableRow(import, select, wire, fit, new TableCell(preload, true)) }
+                    Rows =
+                    {
+                        new TableRow(new TableLayout { Spacing = new Size(5, 0),
+                            Rows = { new TableRow(import, select, wire, insert, fit, starter, new TableCell(preload, true)) } }),
+                        new TableRow(new TableLayout { Spacing = new Size(5, 0),
+                            Rows = { new TableRow(start, consoles, analyzer, simulationMode, step, grading, null) } })
+                    }
                 }),
                 new TableRow(new TableLayout
                 {
@@ -148,6 +188,7 @@ internal sealed class NetworkTopologyDesigner : Dialog
     {
         var button = Button(label, () => SetTool(kind, false));
         button.Image = TopologyDesignerCanvas.ComponentIcon(kind)?.WithSize(24, 24);
+        button.BackgroundColor = Color.FromArgb(226, 238, 249);
         return button;
     }
 
@@ -156,6 +197,8 @@ internal sealed class NetworkTopologyDesigner : Dialog
         component = kind;
         canvas.PlacementMode = kind != null;
         chooseCable = cable;
+        canvas.CableMode = cable;
+        insertLabel = false;
         cableStart = null;
         toolStatus.Text = kind != null ? $"Click the canvas to place a {kind.ToLowerInvariant()}." :
             cable ? "Click the first device, then the second device." : "Select and drag a device to move it.";
@@ -193,6 +236,7 @@ internal sealed class NetworkTopologyDesigner : Dialog
         from.SelectedIndex = Array.FindIndex(endpoints, endpoint => endpoint.DeviceId == cableStart);
         to.SelectedIndex = Array.FindIndex(endpoints, endpoint => endpoint.DeviceId == id);
         chooseCable = false;
+        canvas.CableMode = false;
         cableStart = null;
         toolStatus.Text = "Choose available interfaces on the right, then click Connect Interfaces.";
     }
@@ -211,6 +255,8 @@ internal sealed class NetworkTopologyDesigner : Dialog
     private void Replace(string operation, params object[] args)
     {
         working = JsonNode.Parse((string)Call(operation, args)!)!.AsObject();
+        lab = null;
+        canvas.LinkStates = null;
         working["Links"] ??= new JsonArray();
         RefreshTopology();
     }
@@ -255,6 +301,7 @@ internal sealed class NetworkTopologyDesigner : Dialog
             string.Join(Environment.NewLine, devices.Select(d => $"{(string?)d["Name"]} ({(string?)d["Kind"]})")
                 .Concat(links.Select(link => FormatEnd(link, "FromId", "FromInterface")
                     + " ↔ " + FormatEnd(link, "ToId", "ToInterface"))));
+        canvas.TextLabels = (working["CanvasLabels"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToArray();
         canvas.SetTopology(devices, links);
         RefreshIpMap();
     }

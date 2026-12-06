@@ -1,0 +1,201 @@
+#if !ETO_WPF
+using System;
+using System.Linq;
+using System.Text.Json.Nodes;
+using Eto.Drawing;
+using Eto.Forms;
+
+namespace ExamCreator_Eto.Forms;
+
+internal sealed partial class NetworkTopologyDesigner
+{
+    private object? lab;
+    private readonly UITimer simulationTimer = new() { Interval = 0.25 };
+    private readonly DropDown simulationMode = new() { DataStore = new[] { "Realtime", "Paused" }, SelectedIndex = 0 };
+    private bool insertLabel;
+
+    private object? RunLab(string operation, params object[] args) =>
+        lab?.GetType().GetMethod(operation)!.Invoke(lab, args);
+
+    private void EnsureLab()
+    {
+        if (lab != null) return;
+        if (Devices.Length == 0) throw new InvalidOperationException("Add a device or import a topology first.");
+        Type type = authoring.Assembly.GetType("CertExamStudio_V2._0.GammaPortableLab", true)!;
+        lab = Activator.CreateInstance(type, working.ToJsonString(), true)!;
+    }
+
+    private void ConfigureSimulation()
+    {
+        simulationTimer.Elapsed += (_, _) =>
+        {
+            if (simulationMode.SelectedIndex == 0)
+            {
+                try
+                {
+                    RunLab("Tick");
+                    RefreshLinkLights();
+                }
+                catch (Exception error)
+                {
+                    simulationMode.SelectedIndex = 1;
+                    toolStatus.Text = error.GetBaseException().Message;
+                }
+            }
+        };
+        Shown += (_, _) => simulationTimer.Start();
+        Closed += (_, _) => { simulationTimer.Stop(); simulationTimer.Dispose(); };
+    }
+
+    private void RefreshLinkLights()
+    {
+        if (RunLab("Describe") is not string json) return;
+        canvas.LinkStates = JsonNode.Parse(json)!["links"]!.AsArray().ToDictionary(
+            link => (string)link!["id"]!, link => (bool)link!["up"]!);
+        canvas.Invalidate();
+    }
+
+    private void OpenConsoles(string? id)
+    {
+        Edit(() =>
+        {
+            EnsureLab();
+            var consoles = Devices.Where(device => id == null || (string?)device["Id"] == id).ToArray();
+            if (consoles.Length == 0) return;
+            using var window = new Dialog
+            {
+                Title = id == null ? "Device Consoles" : (string?)consoles[0]["Name"] + " — Console",
+                ClientSize = new Size(790, 510), Resizable = true
+            };
+            var tabs = new TabControl();
+            var terminalViews = consoles.Select(device =>
+            {
+                string key = (string)device["Id"]!;
+                var terminal = new GtkDeviceConsole(() => (string)RunLab("Prompt", key)!,
+                    command => ExecuteDesignerCommand(device, command));
+                tabs.Pages.Add(new TabPage { Text = (string?)device["Name"], Content = terminal });
+                return terminal;
+            }).ToArray();
+            var close = Button("Close", window.Close);
+            window.AbortButton = close;
+            window.Content = new TableLayout
+            {
+                Padding = 8, Spacing = new Size(0, 6),
+                Rows = { new TableRow(new TableCell(terminalViews.Length == 1 ? terminalViews[0] : tabs, true)) { ScaleHeight = true },
+                    new TableRow(null, close) }
+            };
+            using var updates = new UITimer { Interval = 0.5 };
+            updates.Elapsed += (_, _) => { foreach (var terminal in terminalViews) terminal.UpdatePrompt(); };
+            window.Shown += (_, _) => { terminalViews[0].FocusInput(); updates.Start(); };
+            window.Closed += (_, _) => updates.Stop();
+            window.ShowModal(this);
+        });
+    }
+
+    private string ExecuteDesignerCommand(JsonObject device, string command)
+    {
+        string id = (string)device["Id"]!;
+        string before = (string)RunLab("Configuration", id)!;
+        string response = (string)RunLab("Execute", id, command)!;
+        string after = (string)RunLab("Configuration", id)!;
+        if (before != after)
+        {
+            device["Cli"] = JsonNode.Parse(after);
+            RefreshIpMap();
+        }
+        return response;
+    }
+
+    private void ShowRoutingAnalyzer() => Edit(() =>
+    {
+        EnsureLab();
+        bool ipv6 = family.SelectedIndex == 1;
+        string tables = string.Join(Environment.NewLine + Environment.NewLine, Devices.Select(device =>
+            ((string?)device["Name"], (string)RunLab("RoutingTable", (string)device["Id"]!, ipv6)!))
+            .Where(table => table.Item2.Length > 0).Select(table => table.Item1 + Environment.NewLine + table.Item2));
+        using var dialog = new Dialog { Title = ipv6 ? "Routing Analyzer — IPv6" : "Routing Analyzer — IPv4",
+            ClientSize = new Size(820, 520), Resizable = true };
+        var text = new TextArea { ReadOnly = true, Text = tables.Length == 0 ? "No routing tables are available." : tables };
+        text.Font = new Font(FontFamilies.Monospace, 10);
+        dialog.Content = text;
+        dialog.ShowModal(this);
+    });
+
+    private void PlaceLabel(PointF point)
+    {
+        if (!insertLabel) return;
+        using var dialog = new Dialog { Title = "Insert Text", ClientSize = new Size(390, 120) };
+        var input = new TextBox();
+        var add = Button("Insert", () =>
+        {
+            if (string.IsNullOrWhiteSpace(input.Text)) return;
+            working["CanvasLabels"] ??= new JsonArray();
+            working["CanvasLabels"]!.AsArray().Add(new JsonObject
+            {
+                ["Id"] = Guid.NewGuid().ToString("N"), ["Text"] = input.Text.Trim(),
+                ["X"] = point.X, ["Y"] = point.Y, ["FontSize"] = 16
+            });
+            RefreshTopology();
+            SetTool(null, false);
+            dialog.Close();
+        });
+        dialog.DefaultButton = add;
+        dialog.Content = new StackLayout { Padding = 12, Spacing = 8,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, Items = { input, add } };
+        dialog.ShowModal(this);
+    }
+
+    private void EditGradingRules() => Edit(() =>
+    {
+        if (Devices.Length == 0) throw new InvalidOperationException("Add a device or import a topology first.");
+        var rules = working["GradingRules"]?.DeepClone().AsArray() ?? new JsonArray();
+        using var dialog = new Dialog { Title = "PBQ Grading Rules", ClientSize = new Size(625, 430), Resizable = true };
+        var devices = Devices;
+        var device = new DropDown { DataStore = devices.Select(d => (string?)d["Name"]).ToArray(), SelectedIndex = 0 };
+        var port = new DropDown();
+        void LoadPorts()
+        {
+            port.DataStore = devices[device.SelectedIndex]["Interfaces"]?.AsArray().Select(p => (string?)p).ToArray() ?? [];
+            port.SelectedIndex = 0;
+        }
+        device.SelectedIndexChanged += (_, _) => { if (device.SelectedIndex >= 0) LoadPorts(); };
+        LoadPorts();
+        string[] properties = ["Hostname", "Address", "Mask", "Description"];
+        var property = new DropDown { DataStore = new[] { "Hostname", "IPv4 address", "IPv4 mask", "Interface description" }, SelectedIndex = 0 };
+        var expected = new TextBox { PlaceholderText = "Expected value" };
+        var points = new NumericStepper { MinValue = 1, MaxValue = 100, Value = 5 };
+        var list = new ListBox();
+        void Refresh() => list.DataStore = rules.Select(rule =>
+        {
+            string? id = (string?)rule?["DeviceId"];
+            string? name = (string?)devices.FirstOrDefault(d => (string?)d["Id"] == id)?["Name"];
+            return $"{name} {(string?)rule?["Interface"]} · {(string?)rule?["Property"]} = {(string?)rule?["Expected"]} ({(int?)rule?["Points"]} pts)";
+        }).ToArray();
+        Refresh();
+        var add = Button("Add Rule", () =>
+        {
+            if (device.SelectedIndex < 0 || property.SelectedIndex < 0 || string.IsNullOrWhiteSpace(expected.Text)
+                || (property.SelectedIndex != 0 && port.SelectedIndex < 0)) return;
+            var current = devices[device.SelectedIndex];
+            rules.Add(new JsonObject
+            {
+                ["Id"] = Guid.NewGuid().ToString("N"), ["DeviceId"] = current["Id"]?.DeepClone(),
+                ["Interface"] = property.SelectedIndex == 0 ? "" : (string?)current["Interfaces"]![port.SelectedIndex],
+                ["Property"] = properties[property.SelectedIndex], ["Expected"] = expected.Text.Trim(), ["Points"] = (int)points.Value
+            });
+            Refresh();
+        });
+        var remove = Button("Remove Rule", () => { if (list.SelectedIndex >= 0) { rules.RemoveAt(list.SelectedIndex); Refresh(); } });
+        var apply = Button("Apply", () => { working["GradingRules"] = rules; dialog.Close(); });
+        var cancel = Button("Cancel", dialog.Close);
+        var layout = new DynamicLayout { Padding = 10, Spacing = new Size(6, 6) };
+        layout.Add(list, yscale: true);
+        layout.AddRow(device, port, property);
+        layout.AddRow(expected, points, add, remove);
+        layout.AddRow(null, apply, cancel);
+        dialog.Content = layout;
+        dialog.ShowModal(this);
+    });
+}
+#endif
+

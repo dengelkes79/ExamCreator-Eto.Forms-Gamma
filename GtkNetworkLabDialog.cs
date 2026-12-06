@@ -77,11 +77,12 @@ public sealed partial class MainForm
 
 internal sealed class GtkNetworkLabDialog : Dialog
 {
-    private sealed record Device(string id, string name, string kind, string state, bool power);
-    private sealed record Link(string from, string to, string left, string right);
+    private sealed record Device(string id, string name, string kind, string state, bool power, float x, float y);
+    private sealed record Link(string id, string from, string to, string left, string right, bool up);
     private sealed record Snapshot(Device[] devices, Link[] links);
 
     private readonly object lab;
+    private readonly TopologyDesignerCanvas diagram = new() { Height = 175, ReadOnly = true };
     private readonly UITimer timer = new() { Interval = 0.25 };
     private readonly DropDown devices = new();
     private readonly Label state = new();
@@ -95,6 +96,13 @@ internal sealed class GtkNetworkLabDialog : Dialog
     internal GtkNetworkLabDialog(object lab, string name)
     {
         this.lab = lab;
+        GtkDeviceConsole.StyleTerminal(output, command);
+        diagram.DeviceActivated += id =>
+        {
+            if (snapshot == null) return;
+            devices.SelectedIndex = Array.FindIndex(snapshot.devices, device => device.id == id);
+            command.Focus();
+        };
         Title = name + " | Network Lab";
         ClientSize = new Eto.Drawing.Size(850, 600);
         var start = new Button { Text = "Start All Devices" };
@@ -131,6 +139,7 @@ internal sealed class GtkNetworkLabDialog : Dialog
         if (!string.IsNullOrWhiteSpace(tasks)) layout.AddRow(new Label { Text = tasks, Wrap = WrapMode.Word });
         layout.AddRow(start, reset, null, close);
         layout.AddRow(new Label { Text = "Device" }, devices, state, power, null);
+        layout.AddRow(diagram);
         layout.AddRow(links);
         layout.Add(output, yscale: true);
         layout.AddRow(command, send);
@@ -162,7 +171,17 @@ internal sealed class GtkNetworkLabDialog : Dialog
         {
             devices.DataStore = updated.devices.Select(device => device.name).ToArray();
             devices.SelectedIndex = 0;
+            diagram.SetTopology(updated.devices.Select(d => new JsonObject
+            {
+                ["Id"] = d.id, ["Name"] = d.name, ["Kind"] = d.kind, ["X"] = d.x, ["Y"] = d.y
+            }).ToArray(), updated.links.Select(link => new JsonObject
+            {
+                ["Id"] = link.id, ["FromId"] = link.from, ["ToId"] = link.to
+            }).ToArray());
+            diagram.Fit();
         }
+        diagram.LinkStates = updated.links.ToDictionary(link => link.id, link => link.up);
+        diagram.Invalidate();
         UpdateStatus();
     }
 
@@ -193,8 +212,10 @@ internal sealed class GtkNetworkLabDialog : Dialog
         string input = command.Text;
         try
         {
+            string prompt = (string)Run("Prompt", current.id)!;
             string response = (string)Run("Execute", current.id, input)!;
-            output.Append(current.name + "> " + input + Environment.NewLine + response + Environment.NewLine, true);
+            output.Append(prompt + (prompt.StartsWith("Password", StringComparison.OrdinalIgnoreCase) ? "" : " " + input)
+                + Environment.NewLine + response + Environment.NewLine, true);
             transcripts[current.id] = output.Text;
             command.Text = "";
         }
