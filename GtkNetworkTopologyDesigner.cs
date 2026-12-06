@@ -16,9 +16,10 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
     private readonly Type authoring;
     private JsonObject working;
     private readonly TopologyDesignerCanvas canvas = new();
-    private readonly TextArea summary = new() { ReadOnly = true };
-    private readonly TextArea ipMap = new() { ReadOnly = true };
-    private readonly DropDown family = new() { DataStore = new[] { "IPv4", "IPv6" }, SelectedIndex = 0 };
+    private readonly GridView summary = MakeGrid("Device", "Type");
+    private readonly Label counts = new();
+    private readonly GridView ipMap = MakeGrid("Device", "Interface", "Address");
+    private readonly RadioButtonList family = new() { DataStore = new[] { "IPv4", "IPv6" }, SelectedIndex = 0 };
     private readonly DropDown from = new();
     private readonly DropDown to = new();
     private readonly Button connect = new() { Text = "Connect Interfaces" };
@@ -28,6 +29,7 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
     private string? component;
     private bool chooseCable;
     private string? cableStart;
+    private StackLayout? cableInspector;
     internal JsonObject? Result { get; private set; }
 
     internal NetworkTopologyDesigner(Type authoring, JsonObject? initial)
@@ -81,6 +83,12 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
         AbortButton = cancel;
 
         canvas.PlaceDevice += point => Edit(() => PlaceSelectedComponent(point));
+        canvas.ComponentDropped += (kind, point) => Edit(() =>
+        {
+            SetTool(kind, false);
+            PlaceSelectedComponent(point);
+            SetTool(null, false);
+        });
         canvas.DeviceClicked += PickCableDevice;
         canvas.DeviceActivated += id => { if (!insertLabel) OpenConsoles(id); };
         canvas.CanvasClicked += PlaceLabel;
@@ -89,6 +97,29 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
         from.SelectedIndexChanged += (_, _) => UpdateConnectButton();
         to.SelectedIndexChanged += (_, _) => UpdateConnectButton();
         family.SelectedIndexChanged += (_, _) => RefreshIpMap();
+
+        canvas.ShapePlaced += SaveShape;
+        var drawTools = new TableLayout
+        {
+            Spacing = new Size(3, 0),
+            Rows = { new TableRow(
+                ToolButton("↖", "Select / Move", select.PerformClick),
+                ToolButton("□", "Draw rectangle", () => StartShape("Rectangle")),
+                ToolButton("○", "Draw ellipse", () => StartShape("Ellipse")),
+                ToolButton("╱", "Draw annotation line", () => StartShape("Line")),
+                ToolButton("T", "Insert text", insert.PerformClick)) }
+        };
+
+        var menu = new TableLayout
+        {
+            Spacing = new Size(4, 0),
+            Rows = { new TableRow(
+                MenuButton("File", ("Import Topology…", import.PerformClick), ("Save Topology", save.PerformClick), ("Close", Close)),
+                MenuButton("Edit", ("Select / Move", select.PerformClick), ("Draw Cable", wire.PerformClick), ("Insert Text", insert.PerformClick)),
+                MenuButton("View", ("Fit Canvas", canvas.Fit), ("Routing Analyzer", ShowRoutingAnalyzer), ("Open All Consoles", () => OpenConsoles(null))),
+                MenuButton("Options", ("Set Student Starter", starter.PerformClick), ("PBQ Grading Rules", EditGradingRules)),
+                null) }
+        };
 
         var filter = new TextBox { PlaceholderText = "Search components…" };
         var components = new StackLayout { Spacing = 3, HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -111,35 +142,40 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
             Width = 216, Spacing = new Size(4, 5),
             Rows =
             {
-                new TableRow(Heading("Components")),
+                new TableRow(HeaderPanel("Components")),
+                new TableRow(drawTools),
                 new TableRow(new TableCell(filter, true)),
                 new TableRow(new TableCell(new Scrollable { Content = components, Border = BorderType.None }, true)) { ScaleHeight = true },
                 new TableRow(new Label { Text = "Device name" }),
                 new TableRow(new TableCell(name, true))
             }
         };
+        var cableOptions = new StackLayout
+        {
+            Spacing = 4, HorizontalContentAlignment = HorizontalAlignment.Stretch, Visible = false,
+            Items = { new Label { Text = "From interface" }, from, new Label { Text = "To interface" }, to, connect }
+        };
         var inspector = new TableLayout
         {
-            Width = 292, Spacing = new Size(6, 6),
+            Width = 320, Spacing = new Size(6, 5),
             Rows =
             {
-                new TableRow(Heading("Topology Summary")),
+                new TableRow(HeaderPanel("Topology Summary")),
+                new TableRow(counts),
                 new TableRow(new TableCell(summary, true)) { ScaleHeight = true },
-                new TableRow(new Label { Text = "From interface" }),
-                new TableRow(new TableCell(from, true)),
-                new TableRow(new Label { Text = "To interface" }),
-                new TableRow(new TableCell(to, true)),
-                new TableRow(connect),
-                new TableRow(new TableLayout { Spacing = new Size(6, 0), Rows = { new TableRow(new TableCell(Heading("IP Map"), true), family) } }),
+                new TableRow(cableOptions),
+                new TableRow(HeaderPanel("IP Map")),
+                new TableRow(family),
                 new TableRow(new TableCell(ipMap, true)) { ScaleHeight = true }
             }
         };
-
+        cableInspector = cableOptions;
         Content = new TableLayout
         {
             Padding = 12, Spacing = new Size(10, 8),
             Rows =
             {
+                new TableRow(menu),
                 new TableRow(new TableLayout
                 {
                     Spacing = new Size(6, 0),
@@ -176,7 +212,43 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
 
     private JsonObject[] Devices => working["Devices"]!.AsArray().OfType<JsonObject>().ToArray();
     private JsonObject[] Links => working["Links"]!.AsArray().OfType<JsonObject>().ToArray();
-    private static Label Heading(string text) => new() { Text = text, Font = SystemFonts.Bold(12) };
+    private static GridView MakeGrid(params string[] headings)
+    {
+        var grid = new GridView { ShowHeader = true };
+        for (int index = 0; index < headings.Length; index++)
+            grid.Columns.Add(new GridColumn { HeaderText = headings[index], DataCell = new TextBoxCell(index),
+                AutoSize = index < headings.Length - 1, Expand = index == headings.Length - 1,
+                Width = index == headings.Length - 1 ? 135 : 74 });
+        return grid;
+    }
+
+    private static Panel HeaderPanel(string text) => new()
+    {
+        BackgroundColor = Color.FromArgb(222, 230, 243),
+        Padding = new Padding(6, 4),
+        Content = new Label { Text = text, Font = SystemFonts.Bold(11) }
+    };
+
+    private static Button ToolButton(string text, string help, Action action)
+    {
+        var button = Button(text, action);
+        button.ToolTip = help;
+        return button;
+    }
+
+    private static Button MenuButton(string title, params (string Text, Action Action)[] entries)
+    {
+        var menu = new ContextMenu();
+        foreach (var entry in entries)
+        {
+            var item = new ButtonMenuItem { Text = entry.Text };
+            item.Click += (_, _) => entry.Action();
+            menu.Items.Add(item);
+        }
+        var button = new Button { Text = title };
+        button.Click += (_, _) => menu.Show(button, new PointF(0, button.Height));
+        return button;
+    }
     private static Button Button(string text, Action action)
     {
         var button = new Button { Text = text };
@@ -189,6 +261,14 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
         var button = Button(label, () => SetTool(kind, false));
         button.Image = TopologyDesignerCanvas.ComponentIcon(kind)?.WithSize(24, 24);
         button.BackgroundColor = Color.FromArgb(226, 238, 249);
+        if (button.ControlObject is Gtk.Widget native)
+        {
+            Gtk.Drag.SourceSet(native, Gdk.ModifierType.Button1Mask,
+                new[] { new Gtk.TargetEntry("UTF8_STRING", (Gtk.TargetFlags)0, 0) }, Gdk.DragAction.Copy);
+            native.DragBegin += (_, _) => canvas.DraggedComponent = kind;
+            native.DragDataGet += (_, e) => e.SelectionData.Text = kind;
+            native.DragEnd += (_, _) => canvas.DraggedComponent = null;
+        }
         return button;
     }
 
@@ -197,6 +277,8 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
         component = kind;
         canvas.PlacementMode = kind != null;
         chooseCable = cable;
+        canvas.ShapeTool = null;
+        if (cableInspector != null) cableInspector.Visible = cable;
         canvas.CableMode = cable;
         insertLabel = false;
         cableStart = null;
@@ -295,12 +377,10 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
         from.DataStore = endpoints.Select(endpoint => endpoint.Caption).ToArray();
         to.DataStore = endpoints.Select(endpoint => endpoint.Caption).ToArray();
         UpdateConnectButton();
-        string FormatEnd(JsonObject link, string id, string port) =>
-            names.GetValueOrDefault((string)link[id]!, "Unknown device") + " " + (string?)link[port];
-        summary.Text = $"{devices.Length} devices · {links.Length} connections" + Environment.NewLine +
-            string.Join(Environment.NewLine, devices.Select(d => $"{(string?)d["Name"]} ({(string?)d["Kind"]})")
-                .Concat(links.Select(link => FormatEnd(link, "FromId", "FromInterface")
-                    + " ↔ " + FormatEnd(link, "ToId", "ToInterface"))));
+        counts.Text = $"{devices.Length} devices · {links.Length} connections";
+        summary.DataStore = devices.Select(device =>
+            new[] { (string?)device["Name"] ?? "", (string?)device["Kind"] ?? "" }).ToArray();
+        canvas.Shapes = (working["DrawingShapes"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToArray();
         canvas.TextLabels = (working["CanvasLabels"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToArray();
         canvas.SetTopology(devices, links);
         RefreshIpMap();
@@ -309,20 +389,21 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
     private void RefreshIpMap()
     {
         bool ipv6 = family.SelectedIndex == 1;
-        ipMap.Text = string.Join(Environment.NewLine, Devices.Select(device =>
+        ipMap.DataStore = Devices.SelectMany(device =>
         {
             var config = device["Cli"]?["Running"] as JsonObject;
             var ports = (device["Interfaces"] as JsonArray ?? new JsonArray()).Select(port => (string)port!)
                 .Concat(config?.Select(entry => entry.Key) ?? []).Distinct(StringComparer.OrdinalIgnoreCase);
-            return (string?)device["Name"] + Environment.NewLine + string.Join(Environment.NewLine, ports.Select(port =>
+            return ports.Select(port =>
             {
                 var entry = config?[port];
                 string? address = (string?)entry?[ipv6 ? "Ipv6Address" : "Address"];
                 string mask = ipv6 ? "" : (string?)entry?["Mask"] ?? "";
                 string state = (bool?)entry?["AdminUp"] == true ? "" : " (shutdown)";
-                return "  " + port + "  " + (string.IsNullOrWhiteSpace(address) ? "unassigned" : (address + " " + mask).Trim()) + state;
-            }));
-        }));
+                return new[] { (string?)device["Name"] ?? "", port,
+                    (string.IsNullOrWhiteSpace(address) ? "unassigned" : (address + " " + mask).Trim()) + state };
+            });
+        }).ToArray();
     }
 }
 #endif

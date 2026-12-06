@@ -16,13 +16,20 @@ internal sealed class TopologyDesignerCanvas : Drawable
     private JsonObject[] devices = [];
     private JsonObject[] links = [];
     internal JsonObject[] TextLabels { get; set; } = [];
+    internal JsonObject[] Shapes { get; set; } = [];
+    internal string? ShapeTool { get; set; }
+    private PointF? shapeStart;
+    private PointF shapeEnd;
+    internal event Action<string, PointF, PointF>? ShapePlaced;
     private JsonObject? selected;
     private PointF? dragOffset;
     private PointF? pressedAt;
     private bool dragged;
     private RectangleF world = new(0, 0, 1000, 650);
 
+    internal string? DraggedComponent { get; set; }
     internal event Action<PointF>? PlaceDevice;
+    internal event Action<string, PointF>? ComponentDropped;
     internal event Action<string>? DeviceClicked;
     internal event Action<string>? DeviceActivated;
     internal event Action<PointF>? CanvasClicked;
@@ -50,12 +57,27 @@ internal sealed class TopologyDesignerCanvas : Drawable
     {
         BackgroundColor = Color.FromArgb(245, 247, 249);
         Paint += (_, e) => DrawTopology(e.Graphics);
+        if (ControlObject is Gtk.Widget native)
+        {
+            Gtk.Drag.DestSet(native, Gtk.DestDefaults.All,
+                new[] { new Gtk.TargetEntry("UTF8_STRING", (Gtk.TargetFlags)0, 0) }, Gdk.DragAction.Copy);
+            native.DragDataReceived += (_, e) =>
+            {
+                if (ReadOnly || DraggedComponent is not { } kind || e.SelectionData.Text != kind) return;
+                ComponentDropped?.Invoke(kind, ToWorld(new PointF(e.X, e.Y)));
+            };
+        }
         MouseDown += (_, e) =>
         {
             if (!e.Buttons.HasFlag(MouseButtons.Primary)) return;
             PointF position = ToWorld(e.Location);
             pressedAt = null;
             dragged = false;
+            if (ShapeTool != null)
+            {
+                shapeStart = shapeEnd = ToWorld(e.Location);
+                return;
+            }
             if (PlacementMode)
             {
                 PlaceDevice?.Invoke(position);
@@ -83,6 +105,12 @@ internal sealed class TopologyDesignerCanvas : Drawable
         };
         MouseMove += (_, e) =>
         {
+            if (shapeStart.HasValue && e.Buttons.HasFlag(MouseButtons.Primary))
+            {
+                shapeEnd = ToWorld(e.Location);
+                Invalidate();
+                return;
+            }
             if (!e.Buttons.HasFlag(MouseButtons.Primary))
             {
                 dragOffset = null;
@@ -100,6 +128,13 @@ internal sealed class TopologyDesignerCanvas : Drawable
         };
         MouseUp += (_, _) =>
         {
+            if (ShapeTool is { } kind && shapeStart is { } first)
+            {
+                shapeStart = null;
+                ShapePlaced?.Invoke(kind, first, shapeEnd);
+                Invalidate();
+                return;
+            }
             bool activate = pressedAt.HasValue && !dragged && SelectedDeviceId != null;
             dragOffset = null;
             pressedAt = null;
@@ -156,13 +191,31 @@ internal sealed class TopologyDesignerCanvas : Drawable
     private PointF ToWorld(PointF point) =>
         new((point.X - Offset.X) / Scale + world.X, (point.Y - Offset.Y) / Scale + world.Y);
 
+    private void DrawShape(Graphics g, string kind, PointF a, PointF b)
+    {
+        using var stroke = new Pen(accent, 2);
+        var bounds = new RectangleF(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y),
+            Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
+        if (kind == "Line") g.DrawLine(stroke, a, b);
+        else if (kind is "Ellipse" or "Circle") g.DrawEllipse(stroke, bounds);
+        else g.DrawRectangle(stroke, bounds);
+    }
+
     private void DrawTopology(Graphics g)
     {
-        if (devices.Length == 0)
+        if (devices.Length == 0 && Shapes.Length == 0 && TextLabels.Length == 0 && shapeStart == null)
         {
-            g.DrawText(SystemFonts.Default(), ink, 24, 24, "Choose a component, then click the canvas to place it.");
+            g.DrawText(SystemFonts.Default(), ink, 24, 24, "Drag a component here, or select it and click the canvas.");
             return;
         }
+        foreach (var shape in Shapes)
+        {
+            PointF first = new((float?)shape["X1"] ?? 0, (float?)shape["Y1"] ?? 0);
+            PointF last = new((float?)shape["X2"] ?? 0, (float?)shape["Y2"] ?? 0);
+            DrawShape(g, (string?)shape["Kind"] ?? "Rectangle", ToScreen(first), ToScreen(last));
+        }
+        if (ShapeTool is { } drawing && shapeStart is { } start)
+            DrawShape(g, drawing, ToScreen(start), ToScreen(shapeEnd));
         var positions = devices.ToDictionary(device => (string)device["Id"]!, device => ToScreen(DevicePosition(device)));
         foreach (var link in links)
         {

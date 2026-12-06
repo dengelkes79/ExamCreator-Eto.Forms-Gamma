@@ -121,6 +121,28 @@ internal sealed partial class NetworkTopologyDesigner
         dialog.ShowModal(this);
     });
 
+    private void StartShape(string kind)
+    {
+        SetTool(null, false);
+        canvas.ShapeTool = kind;
+        toolStatus.Text = "Drag on the canvas to draw a " + kind.ToLowerInvariant() + ".";
+    }
+
+    private void SaveShape(string kind, PointF start, PointF end)
+    {
+        if (kind == "Line"
+            ? Math.Abs(start.X - end.X) + Math.Abs(start.Y - end.Y) < 4
+            : Math.Abs(start.X - end.X) < 4 || Math.Abs(start.Y - end.Y) < 4) return;
+        working["DrawingShapes"] ??= new JsonArray();
+        working["DrawingShapes"]!.AsArray().Add(new JsonObject
+        {
+            ["Id"] = Guid.NewGuid().ToString("N"), ["Kind"] = kind,
+            ["X1"] = start.X, ["Y1"] = start.Y, ["X2"] = end.X, ["Y2"] = end.Y,
+            ["Stroke"] = "#FF475569", ["StrokeWidth"] = 2, ["FillOpacity"] = 0
+        });
+        RefreshTopology();
+    }
+
     private void PlaceLabel(PointF point)
     {
         if (!insertLabel) return;
