@@ -20,6 +20,8 @@ internal sealed class GtkDeviceConsole : Panel
     private string historyDraft = "";
     private int historyIndex;
     private bool rendering;
+    private readonly UITimer scrollTimer = new() { Interval = .04 };
+    private int scrollPasses;
 
     internal GtkDeviceConsole(Func<string> getPrompt, Func<string, string> execute,
         Func<string, string?> commandHelp, Func<string, string> complete)
@@ -29,6 +31,7 @@ internal sealed class GtkDeviceConsole : Panel
         this.commandHelp = commandHelp;
         this.complete = complete;
         StyleTerminal(terminal);
+        scrollTimer.Elapsed += (_, _) => ScrollToPrompt();
         terminal.TextChanged += (_, _) => ReadInput();
         terminal.KeyDown += (_, e) =>
         {
@@ -68,6 +71,7 @@ internal sealed class GtkDeviceConsole : Panel
             {
                 e.Handled = true;
                 terminal.CaretIndex = Prefix.Length;
+                KeepCaretVisible();
             }
             else if (e.Key == Keys.C && e.Modifiers.HasFlag(Keys.Control) &&
                      string.IsNullOrEmpty(terminal.SelectedText))
@@ -142,6 +146,7 @@ internal sealed class GtkDeviceConsole : Panel
             if (edited == input.Insert(mark, "?") && ShowHelp(mark)) return;
             input = edited;
             if (text != prefix + input) Render();
+            else KeepCaretVisible();
             return;
         }
 
@@ -191,6 +196,38 @@ internal sealed class GtkDeviceConsole : Panel
         Render();
     }
 
+    private void KeepCaretVisible()
+    {
+        if (!terminal.Loaded) return;
+        // GTK updates a large TextView in batches after replacing its buffer.
+        scrollPasses = 3;
+        scrollTimer.Start();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            scrollTimer.Stop();
+            scrollTimer.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    private void ScrollToPrompt()
+    {
+        if (--scrollPasses <= 0) scrollTimer.Stop();
+        if (terminal.IsDisposed || !terminal.Loaded) return;
+        if (terminal.ControlObject is Gtk.TextView view && view.Parent is Gtk.ScrolledWindow scroller)
+        {
+            var vertical = scroller.Vadjustment;
+            vertical.Value = Math.Max(vertical.Lower, vertical.Upper - vertical.PageSize);
+        }
+        else
+        {
+            terminal.ScrollToEnd();
+        }
+    }
     private void Render()
     {
         rendering = true;
@@ -200,6 +237,7 @@ internal sealed class GtkDeviceConsole : Panel
             terminal.CaretIndex = terminal.Text.Length;
         }
         finally { rendering = false; }
+        KeepCaretVisible();
     }
 }
 #endif
