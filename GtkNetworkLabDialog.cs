@@ -87,21 +87,19 @@ internal sealed class GtkNetworkLabDialog : Dialog
     private readonly DropDown devices = new();
     private readonly Label state = new();
     private readonly Label links = new() { Wrap = WrapMode.Word };
-    private readonly TextArea output = new() { ReadOnly = true };
-    private readonly TextBox command = new() { PlaceholderText = "Enter a device command" };
+    private readonly Panel consoleHost = new();
     private readonly Button power = new() { Text = "Power off" };
     private Snapshot? snapshot;
-    private readonly System.Collections.Generic.Dictionary<string, string> transcripts = new();
+    private readonly Dictionary<string, GtkDeviceConsole> consoles = new();
 
     internal GtkNetworkLabDialog(object lab, string name)
     {
         this.lab = lab;
-        GtkDeviceConsole.StyleTerminal(output, command);
         diagram.DeviceActivated += id =>
         {
             if (snapshot == null) return;
             devices.SelectedIndex = Array.FindIndex(snapshot.devices, device => device.id == id);
-            command.Focus();
+            if (consoleHost.Content is GtkDeviceConsole console) console.FocusInput();
         };
         Title = name + " | Network Lab";
         ClientSize = new Eto.Drawing.Size(850, 600);
@@ -113,7 +111,7 @@ internal sealed class GtkNetworkLabDialog : Dialog
             if (MessageBox.Show(this, "Restore the starter configuration and clear your commands?",
                 "Reset Attempt", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
             Run("Reset");
-            transcripts.Clear();
+            ClearConsoles();
             RefreshDevices();
             RefreshSelection();
         };
@@ -122,14 +120,6 @@ internal sealed class GtkNetworkLabDialog : Dialog
             if (Selected is not { } current) return;
             Run("SetPower", current.id, current.state == "Off");
             RefreshDevices();
-        };
-        var send = new Button { Text = "Run" };
-        send.Click += (_, _) => Execute();
-        command.KeyDown += (_, e) =>
-        {
-            if (e.Key != Keys.Enter) return;
-            e.Handled = true;
-            Execute();
         };
         devices.SelectedIndexChanged += (_, _) => RefreshSelection();
         var close = new Button { Text = "Close" };
@@ -141,8 +131,7 @@ internal sealed class GtkNetworkLabDialog : Dialog
         layout.AddRow(new Label { Text = "Device" }, devices, state, power, null);
         layout.AddRow(diagram);
         layout.AddRow(links);
-        layout.Add(output, yscale: true);
-        layout.AddRow(command, send);
+        layout.Add(consoleHost, yscale: true);
         Content = layout;
 
         timer.Elapsed += (_, _) =>
@@ -155,7 +144,12 @@ internal sealed class GtkNetworkLabDialog : Dialog
             }
         };
         Shown += (_, _) => timer.Start();
-        Closed += (_, _) => { timer.Stop(); timer.Dispose(); };
+        Closed += (_, _) =>
+        {
+            timer.Stop();
+            timer.Dispose();
+            ClearConsoles();
+        };
         RefreshDevices();
     }
 
@@ -185,15 +179,29 @@ internal sealed class GtkNetworkLabDialog : Dialog
         UpdateStatus();
     }
 
-    private void RefreshSelection()
+    private void ClearConsoles()
     {
-        output.Text = Selected is { } current ? transcripts.GetValueOrDefault(current.id, "") : "";
-        UpdateStatus();
+        consoleHost.Content = null;
+        foreach (var console in consoles.Values) console.Dispose();
+        consoles.Clear();
     }
 
+    private void RefreshSelection()
+    {
+        if (Selected is not { } current) return;
+        if (!consoles.TryGetValue(current.id, out var console))
+            consoles[current.id] = console = new GtkDeviceConsole(
+                () => (string)Run("Prompt", current.id)!,
+                command => (string)Run("Execute", current.id, command)!);
+        consoleHost.Content = console;
+        console.UpdatePrompt();
+        if (Visible) console.FocusInput();
+        UpdateStatus();
+    }
     private void UpdateStatus()
     {
         if (Selected is not { } current) return;
+        if (consoleHost.Content is GtkDeviceConsole console) console.UpdatePrompt();
         state.Text = current.state;
         power.Enabled = current.power;
         power.Text = current.state == "Off" ? "Power on" : "Power off";
@@ -206,23 +214,5 @@ internal sealed class GtkNetworkLabDialog : Dialog
             }));
     }
 
-    private void Execute()
-    {
-        if (Selected is not { } current) return;
-        string input = command.Text;
-        try
-        {
-            string prompt = (string)Run("Prompt", current.id)!;
-            string response = (string)Run("Execute", current.id, input)!;
-            output.Append(prompt + (prompt.StartsWith("Password", StringComparison.OrdinalIgnoreCase) ? "" : " " + input)
-                + Environment.NewLine + response + Environment.NewLine, true);
-            transcripts[current.id] = output.Text;
-            command.Text = "";
-        }
-        catch (Exception error)
-        {
-            MessageBox.Show(this, error.GetBaseException().Message, "Device command failed");
-        }
-    }
 }
 #endif

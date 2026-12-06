@@ -8,83 +8,159 @@ namespace ExamCreator_Eto.Forms;
 
 internal sealed class GtkDeviceConsole : Panel
 {
-    private readonly TextArea transcript = new() { ReadOnly = true };
-    private readonly TextBox input = new();
-    private readonly Label prompt = new();
+    private readonly TextArea terminal = new() { Wrap = false };
     private readonly List<string> history = new();
     private readonly Func<string> getPrompt;
     private readonly Func<string, string> execute;
+    private string transcript = "";
+    private string prompt = "";
+    private string input = "";
+    private string historyDraft = "";
     private int historyIndex;
+    private bool rendering;
 
     internal GtkDeviceConsole(Func<string> getPrompt, Func<string, string> execute)
     {
         this.getPrompt = getPrompt;
         this.execute = execute;
-        StyleTerminal(transcript, input);
-        prompt.BackgroundColor = TerminalBackground;
-        prompt.TextColor = TerminalForeground;
-        prompt.Font = input.Font;
-        input.KeyDown += (_, e) =>
+        StyleTerminal(terminal);
+        terminal.TextChanged += (_, _) => ReadInput();
+        terminal.KeyDown += (_, e) =>
         {
             if (e.Key == Keys.Enter)
             {
                 e.Handled = true;
                 Submit();
             }
-            else if (e.Key == Keys.Up || e.Key == Keys.Down)
+            else if (e.Key is Keys.Up or Keys.Down)
             {
                 e.Handled = true;
-                historyIndex = Math.Clamp(historyIndex + (e.Key == Keys.Up ? -1 : 1), 0, history.Count);
-                input.Text = historyIndex < history.Count ? history[historyIndex] : "";
-                input.CaretIndex = input.Text.Length;
+                if (!IsSecret) NavigateHistory(e.Key == Keys.Up ? -1 : 1);
             }
-        };
-        Content = new TableLayout
-        {
-            BackgroundColor = TerminalBackground,
-            Rows =
+            else if (e.Key == Keys.Home && e.Modifiers == Keys.None)
             {
-                new TableRow(new TableCell(transcript, true)) { ScaleHeight = true },
-                new TableRow(new TableLayout
-                {
-                    BackgroundColor = TerminalBackground, Padding = new Padding(6, 2),
-                    Rows = { new TableRow(prompt, new TableCell(input, true)) }
-                })
+                e.Handled = true;
+                terminal.CaretIndex = Prefix.Length;
+            }
+            else if (e.Key == Keys.C && e.Modifiers.HasFlag(Keys.Control) &&
+                     string.IsNullOrEmpty(terminal.SelectedText))
+            {
+                e.Handled = true;
+                if (!IsSecret) transcript += prompt + " " + input + "^C" + Environment.NewLine;
+                input = "";
+                Render();
+            }
+            else if (terminal.CaretIndex < Prefix.Length &&
+                     ((e.KeyChar is { } character && !char.IsControl(character)) ||
+                       (e.Key == Keys.V && e.Modifiers.HasFlag(Keys.Control))))
+            {
+                terminal.CaretIndex = terminal.Text.Length;
+            }
+            else if (e.Key == Keys.Backspace && terminal.CaretIndex <= Prefix.Length &&
+                     string.IsNullOrEmpty(terminal.SelectedText))
+            {
+                e.Handled = true;
             }
         };
+        Content = terminal;
         UpdatePrompt();
     }
 
-    private static Color TerminalBackground => Color.FromArgb(20, 24, 27);
-    private static Color TerminalForeground => Color.FromArgb(225, 239, 228);
+    private bool IsSecret => prompt.StartsWith("Password", StringComparison.OrdinalIgnoreCase);
+    private string Prefix => transcript + prompt + " ";
+    private string VisibleInput => IsSecret ? new string('•', input.Length) : input;
 
-    internal static void StyleTerminal(TextArea output, TextBox input)
+    private static void StyleTerminal(TextArea output)
     {
         var font = new Font(FontFamilies.Monospace, 11);
-        output.Font = input.Font = font;
-        output.BackgroundColor = input.BackgroundColor = TerminalBackground;
-        output.TextColor = input.TextColor = TerminalForeground;
+        var background = Color.FromArgb(20, 24, 27);
+        var foreground = Color.FromArgb(225, 239, 228);
+        output.Font = font;
+        output.BackgroundColor = background;
+        output.TextColor = foreground;
         output.Wrap = false;
+
     }
 
-    internal void FocusInput() => input.Focus();
-    internal void UpdatePrompt() => prompt.Text = getPrompt();
+    internal void FocusInput()
+    {
+        terminal.Focus();
+        terminal.CaretIndex = terminal.Text.Length;
+    }
+
+    internal void UpdatePrompt()
+    {
+        string next = getPrompt();
+        if (prompt == next) return;
+        if (IsSecret) input = "";
+        prompt = next;
+        Render();
+    }
+
+    private void ReadInput()
+    {
+        if (rendering) return;
+        string text = terminal.Text ?? "";
+        string prefix = Prefix;
+        if (!text.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            Render();
+            return;
+        }
+
+        string edited = text[prefix.Length..].Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
+        if (!IsSecret)
+        {
+            input = edited;
+            if (text != prefix + input) Render();
+            return;
+        }
+
+        // GTK edits the visible bullets. Map that edit back to the private input.
+        string previous = VisibleInput;
+        int start = 0;
+        while (start < previous.Length && start < edited.Length && previous[start] == edited[start]) start++;
+        int suffix = 0;
+        while (suffix < previous.Length - start && suffix < edited.Length - start &&
+               previous[^(suffix + 1)] == edited[^(suffix + 1)]) suffix++;
+        input = input[..start] + edited.Substring(start, edited.Length - start - suffix) + input[(input.Length - suffix)..];
+        Render();
+    }
+
+    private void NavigateHistory(int direction)
+    {
+        if (historyIndex == history.Count) historyDraft = input;
+        historyIndex = Math.Clamp(historyIndex + direction, 0, history.Count);
+        input = historyIndex < history.Count ? history[historyIndex] : historyDraft;
+        Render();
+    }
 
     internal void Submit()
     {
-        string command = input.Text ?? "";
-        string before = prompt.Text;
+        string command = input;
+        bool secret = IsSecret;
         string response;
         try { response = execute(command); }
         catch (Exception error) { response = error.GetBaseException().Message; }
-        bool secret = before.StartsWith("Password", StringComparison.OrdinalIgnoreCase);
-        transcript.Append(before + (secret ? "" : " " + command) + Environment.NewLine, true);
-        if (!string.IsNullOrWhiteSpace(response)) transcript.Append(response.TrimEnd() + Environment.NewLine, true);
-        if (!string.IsNullOrWhiteSpace(command) && !secret)
-            history.Add(command);
+        transcript += prompt + (secret ? "" : " " + command) + Environment.NewLine;
+        if (!string.IsNullOrWhiteSpace(response)) transcript += response.TrimEnd() + Environment.NewLine;
+        if (!secret && !string.IsNullOrWhiteSpace(command)) history.Add(command);
         historyIndex = history.Count;
-        input.Text = "";
-        UpdatePrompt();
+        historyDraft = input = "";
+        prompt = getPrompt();
+        Render();
+    }
+
+    private void Render()
+    {
+        rendering = true;
+        try
+        {
+            terminal.Text = Prefix + VisibleInput;
+            terminal.CaretIndex = terminal.Text.Length;
+        }
+        finally { rendering = false; }
     }
 }
 #endif
+
