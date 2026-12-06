@@ -1,0 +1,14 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Gamma GTK (Ubuntu)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "Build Gamma GTK",
+      "program": "${workspaceFolder}/bin/Gtk/Debug/net10.0/ExamCreator-Eto.Forms.dll",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    }
+  ]
+}
