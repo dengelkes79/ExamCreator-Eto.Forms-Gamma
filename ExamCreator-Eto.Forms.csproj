@@ -10,10 +10,25 @@
     <UseWPF>true</UseWPF>
     <DefineConstants>$(DefineConstants);ETO_WPF</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(BuildPlatform)' == 'Wpf'">
+    <WindowsNetworkSimulatorDir Condition="'$(WindowsNetworkSimulatorDir)' == ''">../CertExamStudio/bin/GammaNetworkAuthoring</WindowsNetworkSimulatorDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BuildPlatform)' == 'Wpf' and Exists('$(WindowsNetworkSimulatorDir)/CertExamStudio V2.0.dll')">
+    <None Include="$(WindowsNetworkSimulatorDir)/*.dll;$(WindowsNetworkSimulatorDir)/CertExamStudio V2.0.deps.json"
+          Link="NetworkSimulator/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(WindowsNetworkSimulatorDir)/runtimes/**/*"
+          Link="NetworkSimulator/runtimes/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(WindowsNetworkSimulatorDir)/ThirdPartyNotices/**/*"
+          Link="NetworkSimulator/ThirdPartyNotices/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup Condition="'$(BuildPlatform)' != 'Wpf'">
     <Compile Remove="Platforms/Wpf/**/*.cs" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Assets/Topology/*.png" LogicalName="Topology.%(Filename).png" Condition="'$(BuildPlatform)' == 'Gtk'" />
     <EmbeddedResource Include="SelectPlacePreview.html" LogicalName="SelectPlacePreview.html" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.13" />
     <PackageReference Include="HtmlAgilityPack" Version="1.13.1" />

@@ -16,6 +16,10 @@ public sealed partial class MainForm
 {
     private Control? CreateCandidate(JsonObject question)
     {
+        if (ExamDocument.Flag(question, "IsNetworkTopology"))
+        {
+            return CreateNetworkCandidate(question);
+        }
         JsonObject? placement = null;
         if (ExamDocument.Flag(question, "IsHotArea"))
             placement = question["HotArea"] as JsonObject;
@@ -31,6 +35,8 @@ public sealed partial class MainForm
 
     private Button? CreateDesignerButton(JsonObject question)
     {
+        if (ExamDocument.Flag(question, "IsNetworkTopology"))
+            return ActionButton("Open Network Topology Designer...", () => OpenNetworkTopologyDesigner(question));
         if (ExamDocument.Flag(question, "IsCommandLine"))
             return ActionButton("Open Command-Line PBQ Designer...", () => OpenCommandLineDesigner(question));
         if (ExamDocument.Flag(question, "IsFreeText"))

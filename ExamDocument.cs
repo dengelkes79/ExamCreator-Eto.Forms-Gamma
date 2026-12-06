@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ExamCreator_Eto.Forms;
 
-internal enum NewQuestionType { SingleChoice, MultipleChoice, SelectAndPlace, Hotspot, Dropdown, Sequencing, Matrix, FreeText, CommandLine }
+internal enum NewQuestionType { SingleChoice, MultipleChoice, SelectAndPlace, Hotspot, Dropdown, Sequencing, Matrix, FreeText, CommandLine, NetworkTopology }
 
 internal sealed partial class ExamDocument
 {
@@ -114,6 +114,7 @@ internal sealed partial class ExamDocument
         if (type == NewQuestionType.Matrix) question["IsMatrix"] = true;
         if (type == NewQuestionType.FreeText) question["IsFreeText"] = true;
         if (type == NewQuestionType.CommandLine) question["IsCommandLine"] = true;
+        if (type == NewQuestionType.NetworkTopology) question["IsNetworkTopology"] = true;
         if (!string.IsNullOrEmpty(caseId) && Entries("CaseStudies").Any(study => Value(study, "Id") == caseId))
             question["CaseStudyId"] = caseId;
         document["Questions"]!.AsArray().Add(question);

@@ -1,0 +1,172 @@
+#if !ETO_WPF
+using System;
+
+using System.Linq;
+using System.Text.Json.Nodes;
+using Eto.Drawing;
+using Eto.Forms;
+
+namespace ExamCreator_Eto.Forms;
+
+internal sealed class TopologyDesignerCanvas : Drawable
+{
+    private readonly Color ink = Color.FromArgb(34, 65, 78);
+    private readonly Color accent = Color.FromArgb(38, 111, 171);
+    private readonly Color selectedColor = Color.FromArgb(222, 237, 249);
+    private JsonObject[] devices = [];
+    private JsonObject[] links = [];
+    private JsonObject? selected;
+    private PointF? dragOffset;
+    private RectangleF world = new(0, 0, 1000, 650);
+
+    internal event Action<PointF>? PlaceDevice;
+    internal event Action<string>? DeviceClicked;
+    internal event Action? SelectionChanged;
+    internal string? SelectedDeviceId => (string?)selected?["Id"];
+    internal bool PlacementMode { get; set; }
+
+    private static readonly System.Collections.Generic.Dictionary<string, Bitmap> Icons =
+        new[] { "Router", "Switch", "Workstation" }.ToDictionary(kind => kind, kind =>
+        {
+            using var stream = typeof(TopologyDesignerCanvas).Assembly.GetManifestResourceStream($"Topology.{kind}.png")!;
+            return new Bitmap(stream);
+        });
+
+    internal static Bitmap? ComponentIcon(string? kind)
+    {
+        if (kind == "Layer3Switch") kind = "Switch";
+        return kind != null && Icons.TryGetValue(kind, out var image) ? image : null;
+    }
+
+    internal TopologyDesignerCanvas()
+    {
+        BackgroundColor = Color.FromArgb(245, 247, 249);
+        Paint += (_, e) => DrawTopology(e.Graphics);
+        MouseDown += (_, e) =>
+        {
+            if (!e.Buttons.HasFlag(MouseButtons.Primary)) return;
+            PointF position = ToWorld(e.Location);
+            if (PlacementMode)
+            {
+                PlaceDevice?.Invoke(position);
+                return;
+            }
+
+            selected = devices.Reverse().FirstOrDefault(device =>
+            {
+                var center = ToScreen(DevicePosition(device));
+                return Math.Abs(center.X - e.Location.X) < 31 && Math.Abs(center.Y - e.Location.Y) < 27;
+            });
+            dragOffset = null;
+            if (selected != null)
+            {
+                var center = DevicePosition(selected);
+                dragOffset = new PointF(position.X - center.X, position.Y - center.Y);
+                DeviceClicked?.Invoke((string)selected["Id"]!);
+            }
+            SelectionChanged?.Invoke();
+            Invalidate();
+        };
+        MouseMove += (_, e) =>
+        {
+            if (!e.Buttons.HasFlag(MouseButtons.Primary))
+            {
+                dragOffset = null;
+                return;
+            }
+            if (selected == null || dragOffset is not { } offset) return;
+            var position = ToWorld(e.Location);
+            SetLocation(selected, new PointF(
+                Math.Clamp(position.X - offset.X, world.Left, world.Right),
+                Math.Clamp(position.Y - offset.Y, world.Top, world.Bottom)));
+            Invalidate();
+        };
+        MouseUp += (_, _) => dragOffset = null;
+        SizeChanged += (_, _) => Invalidate();
+    }
+
+    internal static void SetLocation(JsonObject device, PointF point)
+    {
+        device["X"] = point.X;
+        device["Y"] = point.Y;
+    }
+
+    internal void SetTopology(JsonObject[] nodes, JsonObject[] cables)
+    {
+        string? selectedId = SelectedDeviceId;
+        devices = nodes;
+        links = cables;
+        selected = devices.FirstOrDefault(node => selectedId != null && (string?)node["Id"] == selectedId);
+        Invalidate();
+    }
+
+    internal void SelectDevice(string id)
+    {
+        selected = devices.FirstOrDefault(device => (string?)device["Id"] == id);
+        SelectionChanged?.Invoke();
+        Invalidate();
+    }
+
+    internal void Fit()
+    {
+        if (devices.Length == 0)
+        {
+            world = new RectangleF(0, 0, 1000, 650);
+        }
+        else
+        {
+            var points = devices.Select(DevicePosition).ToArray();
+            float left = points.Min(p => p.X), right = points.Max(p => p.X);
+            float top = points.Min(p => p.Y), bottom = points.Max(p => p.Y);
+            world = new RectangleF(left - 70, top - 65, Math.Max(550, right - left + 140), Math.Max(370, bottom - top + 130));
+            world.X = (left + right - world.Width) / 2;
+            world.Y = (top + bottom - world.Height) / 2;
+        }
+        Invalidate();
+    }
+
+    private static PointF DevicePosition(JsonObject device) => new((float?)device["X"] ?? 0, (float?)device["Y"] ?? 0);
+    private float Scale => Math.Max(.05f, Math.Min((Width - 36f) / world.Width, (Height - 36f) / world.Height));
+    private PointF Offset => new((Width - world.Width * Scale) / 2, (Height - world.Height * Scale) / 2);
+    private PointF ToScreen(PointF point) =>
+        new((point.X - world.X) * Scale + Offset.X, (point.Y - world.Y) * Scale + Offset.Y);
+    private PointF ToWorld(PointF point) =>
+        new((point.X - Offset.X) / Scale + world.X, (point.Y - Offset.Y) / Scale + world.Y);
+
+    private void DrawTopology(Graphics g)
+    {
+        if (devices.Length == 0)
+        {
+            g.DrawText(SystemFonts.Default(), ink, 24, 24, "Choose a component, then click the canvas to place it.");
+            return;
+        }
+        var positions = devices.ToDictionary(device => (string)device["Id"]!, device => ToScreen(DevicePosition(device)));
+        foreach (var link in links)
+        {
+            if (!positions.TryGetValue((string)link["FromId"]!, out var from) ||
+                !positions.TryGetValue((string)link["ToId"]!, out var to)) continue;
+            using var cable = new Pen(ink, 2);
+            g.DrawLine(cable, from, to);
+        }
+
+        foreach (var device in devices)
+        {
+            var point = positions[(string)device["Id"]!];
+            var kind = (string?)device["Kind"];
+            float x = point.X, y = point.Y;
+            if (ReferenceEquals(device, selected)) g.FillRectangle(selectedColor, x - 27, y - 22, 54, 44);
+            if (ComponentIcon(kind) is { } image)
+                g.DrawImage(image, x - 19, y - 19, 38, 38);
+            else
+            {
+                g.FillRectangle(accent, x - 17, y - 11, 34, 22);
+                g.DrawText(SystemFonts.Bold(), Colors.White, x - 5, y - 9, "?");
+            }
+            string name = (string?)device["Name"] ?? "";
+            var font = SystemFonts.Bold();
+            g.DrawText(font, ink, x - g.MeasureString(font, name).Width / 2, y + 15, name);
+        }
+    }
+}
+#endif
+
