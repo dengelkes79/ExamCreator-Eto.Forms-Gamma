@@ -25,11 +25,10 @@
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <PropertyGroup Condition="'$(BuildPlatform)' == 'Gtk'">
-    <PortableNetworkSimulatorDir Condition="'$(PortableNetworkSimulatorDir)' == '' and Exists('NetworkSimulator/PortableNetwork.dll')">NetworkSimulator</PortableNetworkSimulatorDir>
-    <PortableNetworkSimulatorDir Condition="'$(PortableNetworkSimulatorDir)' == ''">../CertExamStudio/PortableNetwork/bin/$(Configuration)/net10.0</PortableNetworkSimulatorDir>
+    <PortableNetworkSimulatorDir Condition="'$(PortableNetworkSimulatorDir)' == ''">BundledNetworkSimulator</PortableNetworkSimulatorDir>
   </PropertyGroup>
   <ItemGroup Condition="'$(BuildPlatform)' == 'Gtk' and Exists('$(PortableNetworkSimulatorDir)/PortableNetwork.dll')">
-    <Content Include="$(PortableNetworkSimulatorDir)/*.dll;$(PortableNetworkSimulatorDir)/PortableNetwork.deps.json"
+    <Content Include="$(PortableNetworkSimulatorDir)/*.dll;$(PortableNetworkSimulatorDir)/PortableNetwork.deps.json;$(PortableNetworkSimulatorDir)/FxSsh.txt"
              Link="NetworkSimulator/%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="$(PortableNetworkSimulatorDir)/runtimes/**/*"
@@ -44,6 +43,7 @@
     <EmbeddedResource Include="SelectPlacePreview.html" LogicalName="SelectPlacePreview.html" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.13" />
     <PackageReference Include="HtmlAgilityPack" Version="1.13.1" />
+    <PackageReference Include="SSH.NET" Version="2026.0.0" Condition="'$(BuildPlatform)' == 'Gtk'" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3856.49" Condition="'$(BuildPlatform)' == 'Wpf'" />
     <EmbeddedResource Include="QuestionEditor.html" LogicalName="QuestionEditor.html" />
     <EmbeddedResource Include="StudentQuestionPreview.html" LogicalName="StudentQuestionPreview.html" />

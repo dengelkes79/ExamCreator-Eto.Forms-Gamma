@@ -54,15 +54,9 @@ public sealed partial class MainForm
         {
             string path = Path.Combine(AppContext.BaseDirectory, "NetworkSimulator", "PortableNetwork.dll");
             if (!File.Exists(path))
-            {
-                using var picker = new OpenFileDialog { Title = "Select PortableNetwork.dll inside the NetworkSimulator folder" };
-                picker.Filters.Add(new FileFilter("Simulator assembly", ".dll"));
-                if (picker.ShowDialog(this) != DialogResult.Ok) return null;
-                path = picker.FileName;
-            }
-
+                throw new FileNotFoundException("This Gamma installation is missing its bundled network simulator. Rebuild or reinstall the complete GTK build.", path);
             if (!File.Exists(Path.ChangeExtension(path, ".deps.json")))
-                throw new InvalidDataException("Extract the full NetworkSimulator folder. Select PortableNetwork.dll alongside PortableNetwork.deps.json.");
+                throw new InvalidDataException("This Gamma installation is missing the simulator dependency manifest.");
             var context = new PortableSimulatorContext(path);
             portableNetworkLab = context.LoadFromAssemblyPath(path)
                 .GetType("CertExamStudio_V2._0.GammaPortableLab", throwOnError: true)!;
