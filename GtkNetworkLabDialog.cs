@@ -55,12 +55,14 @@ public sealed partial class MainForm
             string path = Path.Combine(AppContext.BaseDirectory, "NetworkSimulator", "PortableNetwork.dll");
             if (!File.Exists(path))
             {
-                using var picker = new OpenFileDialog { Title = "Select the Linux PortableNetwork.dll" };
+                using var picker = new OpenFileDialog { Title = "Select PortableNetwork.dll inside the NetworkSimulator folder" };
                 picker.Filters.Add(new FileFilter("Simulator assembly", ".dll"));
                 if (picker.ShowDialog(this) != DialogResult.Ok) return null;
                 path = picker.FileName;
             }
 
+            if (!File.Exists(Path.ChangeExtension(path, ".deps.json")))
+                throw new InvalidDataException("Extract the full NetworkSimulator folder. Select PortableNetwork.dll alongside PortableNetwork.deps.json.");
             var context = new PortableSimulatorContext(path);
             portableNetworkLab = context.LoadFromAssemblyPath(path)
                 .GetType("CertExamStudio_V2._0.GammaPortableLab", throwOnError: true)!;

@@ -24,6 +24,18 @@
           Link="NetworkSimulator/ThirdPartyNotices/%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(BuildPlatform)' == 'Gtk'">
+    <PortableNetworkSimulatorDir Condition="'$(PortableNetworkSimulatorDir)' == '' and Exists('NetworkSimulator/PortableNetwork.dll')">NetworkSimulator</PortableNetworkSimulatorDir>
+    <PortableNetworkSimulatorDir Condition="'$(PortableNetworkSimulatorDir)' == ''">../CertExamStudio/PortableNetwork/bin/$(Configuration)/net10.0</PortableNetworkSimulatorDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BuildPlatform)' == 'Gtk' and Exists('$(PortableNetworkSimulatorDir)/PortableNetwork.dll')">
+    <Content Include="$(PortableNetworkSimulatorDir)/*.dll;$(PortableNetworkSimulatorDir)/PortableNetwork.deps.json"
+             Link="NetworkSimulator/%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(PortableNetworkSimulatorDir)/runtimes/**/*"
+             Link="NetworkSimulator/runtimes/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup Condition="'$(BuildPlatform)' != 'Wpf'">
     <Compile Remove="Platforms/Wpf/**/*.cs" />
   </ItemGroup>
