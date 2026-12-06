@@ -81,7 +81,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
     }
     internal TopologyDesignerCanvas()
     {
-        BackgroundColor = Color.FromArgb(245, 247, 249);
+        BackgroundColor = Color.FromArgb(216, 217, 219);
         Paint += (_, e) => DrawTopology(e.Graphics);
         if (ControlObject is Gtk.Widget native)
         {
@@ -229,6 +229,8 @@ internal sealed class TopologyDesignerCanvas : Drawable
 
     private void DrawTopology(Graphics g)
     {
+        using var border = new Pen(Color.FromArgb(123, 130, 139));
+        g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
         if (devices.Length == 0 && Shapes.Length == 0 && TextLabels.Length == 0 && shapeStart == null)
         {
             g.DrawText(SystemFonts.Default(), ink, 24, 24, "Drag a component here, or select it and click the canvas.");
@@ -252,7 +254,8 @@ internal sealed class TopologyDesignerCanvas : Drawable
             if (LinkStates?.TryGetValue((string?)link["Id"] ?? "", out bool up) == true)
             {
                 var light = up ? Color.FromArgb(39, 145, 75) : Color.FromArgb(194, 63, 57);
-                foreach (float fraction in new[] { .17f, .83f })
+                float distance = Math.Max(1, MathF.Sqrt(MathF.Pow(to.X - from.X, 2) + MathF.Pow(to.Y - from.Y, 2)));
+                foreach (float fraction in new[] { Math.Min(.4f, 29 / distance), Math.Max(.6f, 1 - 29 / distance) })
                 {
                     float x = from.X + (to.X - from.X) * fraction;
                     float y = from.Y + (to.Y - from.Y) * fraction;
@@ -280,7 +283,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
             float x = point.X, y = point.Y;
             if (ReferenceEquals(device, selected)) g.FillRectangle(selectedColor, x - 27, y - 22, 54, 44);
             if (ComponentIcon(kind) is { } image)
-                g.DrawImage(image, x - 19, y - 19, 38, 38);
+                g.DrawImage(image, x - 26, y - 26, 52, 52);
             else
             {
                 g.FillRectangle(accent, x - 17, y - 11, 34, 22);
@@ -288,7 +291,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
             }
             string name = (string?)device["Name"] ?? "";
             var font = SystemFonts.Bold();
-            g.DrawText(font, ink, x - g.MeasureString(font, name).Width / 2, y + 15, name);
+            g.DrawText(font, ink, x - g.MeasureString(font, name).Width / 2, y + 23, name);
         }
     }
 }

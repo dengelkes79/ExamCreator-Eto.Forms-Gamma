@@ -14,7 +14,58 @@ internal sealed partial class NetworkTopologyDesigner
     private object? lab;
     private readonly Dictionary<string, Form> consoleWindows = new(StringComparer.Ordinal);
     private readonly UITimer simulationTimer = new() { Interval = 0.25 };
-    private readonly DropDown simulationMode = new() { DataStore = new[] { "Realtime", "Paused" }, SelectedIndex = 0 };
+    private const int Realtime = 0;
+    private const int Paused = 1;
+    private const int Stopped = 2;
+    private readonly DropDown simulationMode = new() { DataStore = new[] { "Realtime", "Paused", "Stopped" }, SelectedIndex = Realtime };
+    private int previousSimulationMode = Realtime;
+
+    private void ChangeSimulationMode(int mode)
+    {
+        if (simulationMode.SelectedIndex == mode) return;
+        simulationMode.SelectedIndex = mode;
+    }
+
+    private void ApplySimulationMode()
+    {
+        int mode = simulationMode.SelectedIndex;
+        if (mode < 0 || mode == previousSimulationMode) return;
+        int previous = previousSimulationMode;
+        previousSimulationMode = mode;
+        Edit(() =>
+        {
+            if (mode == Stopped)
+            {
+                CloseConsoles();
+                RunLab("DisconnectAdapters");
+                lab = null;
+                canvas.LinkStates = Links.ToDictionary(link => (string)link["Id"]!, _ => false);
+                canvas.Invalidate();
+                toolStatus.Text = "Simulation stopped.";
+            }
+            else if (mode == Paused)
+                toolStatus.Text = "Simulation paused.";
+            else
+            {
+                if (Devices.Length > 0)
+                {
+                    EnsureLab();
+                    if (previous == Stopped) RunLab("StartAll");
+                    RunLab("Tick");
+                    RefreshLinkLights();
+                }
+                toolStatus.Text = "Simulation running in realtime.";
+            }
+        });
+    }
+
+    private void StepSimulation() => Edit(() =>
+    {
+        EnsureLab();
+        ChangeSimulationMode(Paused);
+        RunLab("Tick");
+        RefreshLinkLights();
+    });
     private bool insertLabel;
 
     private object? RunLab(string operation, params object[] args) =>
@@ -30,9 +81,10 @@ internal sealed partial class NetworkTopologyDesigner
 
     private void ConfigureSimulation()
     {
+        simulationMode.SelectedIndexChanged += (_, _) => ApplySimulationMode();
         simulationTimer.Elapsed += (_, _) =>
         {
-            if (simulationMode.SelectedIndex == 0)
+            if (simulationMode.SelectedIndex == Realtime)
             {
                 try
                 {
@@ -41,7 +93,7 @@ internal sealed partial class NetworkTopologyDesigner
                 }
                 catch (Exception error)
                 {
-                    simulationMode.SelectedIndex = 1;
+                    ChangeSimulationMode(Paused);
                     toolStatus.Text = error.GetBaseException().Message;
                 }
             }
@@ -79,6 +131,11 @@ internal sealed partial class NetworkTopologyDesigner
             {
                 if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
                 existing.BringToFront();
+                return;
+            }
+            if (simulationMode.SelectedIndex == Stopped)
+            {
+                toolStatus.Text = "Click Play to start the simulation before opening a console.";
                 return;
             }
             EnsureLab();
