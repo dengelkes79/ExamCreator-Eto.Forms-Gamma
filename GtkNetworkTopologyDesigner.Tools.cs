@@ -120,11 +120,18 @@ internal sealed partial class NetworkTopologyDesigner
                 configuration.ShowModal(window);
             });
             var close = Button("Close", window.Close);
-            window.Content = new TableLayout
+            var footer = new StackLayout
             {
-                Padding = 8, Spacing = new Size(0, 6),
-                Rows = { new TableRow(new TableCell(terminalViews.Length == 1 ? terminalViews[0] : tabs, true)) { ScaleHeight = true },
-                    new TableRow(settings, null, close) }
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Items = { settings, new StackLayoutItem(null, true), close }
+            };
+            window.Content = new StackLayout
+            {
+                Padding = 8,
+                Spacing = 6,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Items = { new StackLayoutItem(terminalViews.Length == 1 ? terminalViews[0] : tabs, true), footer }
             };
             var updates = new UITimer { Interval = 0.5 };
             updates.Elapsed += (_, _) => { foreach (var terminal in terminalViews) terminal.UpdatePrompt(); };

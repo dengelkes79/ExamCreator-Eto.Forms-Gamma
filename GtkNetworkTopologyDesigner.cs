@@ -33,7 +33,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
     private bool chooseCable;
     private string? cableStart;
     private StackLayout? cableInspector;
-    internal JsonObject? Result { get; private set; }
+    internal event Action<JsonObject>? TopologySaved;
 
     internal NetworkTopologyDesigner(Type authoring, JsonObject? initial)
     {
@@ -75,16 +75,19 @@ internal sealed partial class NetworkTopologyDesigner : Form
         var starter = Button("Set Student Starter", () => Edit(() =>
         {
             Call("Validate", working.ToJsonString());
-            Replace("CaptureStarter", working.ToJsonString());
-            toolStatus.Text = "Current device configurations captured as the student starter.";
+            var captured = JsonNode.Parse((string)Call("CaptureStarter", working.ToJsonString())!)!;
+            working["Simlet"] = captured["Simlet"]?.DeepClone();
+            toolStatus.Text = "Student starter captured. Click Save Topology to apply it to the question.";
         }));
         var save = Button("Save Topology", () => Edit(() =>
         {
             Call("Validate", working.ToJsonString());
-            Result = working;
-            Close();
+            TopologySaved?.Invoke(working.DeepClone().AsObject());
+            toolStatus.Text = working["Simlet"] == null
+                ? "Topology saved to the question. Save the exam to keep it. Use Set Student Starter to preload these configurations in Student Preview."
+                : "Topology saved to the question. Save the exam to keep it. Student Preview uses the captured starter configuration.";
         }));
-        var cancel = Button("Cancel", Close);
+        var cancel = Button("Close", Close);
 
         canvas.PlaceDevice += point => Edit(() => PlaceSelectedComponent(point));
         canvas.ComponentDropped += (kind, point) => Edit(() =>

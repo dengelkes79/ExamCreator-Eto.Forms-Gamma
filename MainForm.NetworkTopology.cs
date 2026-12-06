@@ -43,11 +43,8 @@ public sealed partial class MainForm
             if (authoring == null) return;
             var editor = new NetworkTopologyDesigner(authoring, question["NetworkTopology"] as JsonObject) { Owner = this };
             topologyDesigners.Add(question, editor);
-            editor.Closed += (_, _) =>
-            {
-                topologyDesigners.Remove(question);
-                if (editor.Result is { } topology) SaveTopology(topology);
-            };
+            editor.TopologySaved += SaveTopology;
+            editor.Closed += (_, _) => topologyDesigners.Remove(question);
             editor.Show();
 #endif
         }
