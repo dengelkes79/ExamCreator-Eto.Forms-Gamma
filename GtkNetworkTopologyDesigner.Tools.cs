@@ -49,6 +49,7 @@ internal sealed partial class NetworkTopologyDesigner
         Shown += (_, _) => simulationTimer.Start();
         Closed += (_, _) =>
         {
+            RunLab("DisconnectAdapters");
             CloseConsoles();
             simulationTimer.Stop();
             simulationTimer.Dispose();
@@ -96,23 +97,46 @@ internal sealed partial class NetworkTopologyDesigner
                     command => ExecuteDesignerCommand(key, command),
                     prefix => (string?)RunLab("CommandHelp", key, prefix),
                     input => (string)RunLab("CompleteCommand", key, input)!);
-                tabs.Pages.Add(new TabPage { Text = (string?)device["Name"], Content = terminal });
+                if (consoles.Length > 1) tabs.Pages.Add(new TabPage { Text = (string?)device["Name"], Content = terminal });
                 return terminal;
             }).ToArray();
+            var settings = Button("Device Settings…", () =>
+            {
+                var device = consoles[Math.Max(0, tabs.SelectedIndex)];
+                string key = (string)device["Id"]!;
+                using var configuration = new GtkDeviceSettings(key, RunLab, () =>
+                {
+                    var current = Devices.Single(item => (string?)item["Id"] == key);
+                    var cli = JsonNode.Parse((string)RunLab("Configuration", key)!)!.AsObject();
+                    // Hardware connections belong to this run, never to a saved exam.
+                    if ((string?)current["Kind"] == "Cloud" && (string?)cli["Cloud"]?["Mode"] != "Simulated")
+                    {
+                        cli["Cloud"]!["PhysicalAdapter"] = "";
+                        cli["Cloud"]!["Enabled"] = false;
+                    }
+                    current["Cli"] = cli;
+                    RefreshIpMap();
+                });
+                configuration.ShowModal(window);
+            });
             var close = Button("Close", window.Close);
             window.Content = new TableLayout
             {
                 Padding = 8, Spacing = new Size(0, 6),
                 Rows = { new TableRow(new TableCell(terminalViews.Length == 1 ? terminalViews[0] : tabs, true)) { ScaleHeight = true },
-                    new TableRow(null, close) }
+                    new TableRow(settings, null, close) }
             };
             var updates = new UITimer { Interval = 0.5 };
             updates.Elapsed += (_, _) => { foreach (var terminal in terminalViews) terminal.UpdatePrompt(); };
             window.Shown += (_, _) => { terminalViews[0].FocusInput(); updates.Start(); };
+            window.Closing += (_, _) =>
+            {
+                updates.Stop();
+                foreach (var terminal in terminalViews) terminal.StopScrolling();
+            };
             window.Closed += (_, _) =>
             {
                 consoleWindows.Remove(windowKey);
-                updates.Stop();
                 updates.Dispose();
             };
             consoleWindows.Add(windowKey, window);

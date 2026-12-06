@@ -132,13 +132,20 @@ internal sealed class GtkNetworkLabDialog : Form
             RefreshDevices();
         };
         devices.SelectedIndexChanged += (_, _) => RefreshSelection();
+        var settings = new Button { Text = "Device Settings…" };
+        settings.Click += (_, _) =>
+        {
+            if (Selected is not { } current) return;
+            using var configuration = new GtkDeviceSettings(current.id, Run, RefreshDevices);
+            configuration.ShowModal(this);
+        };
         var close = new Button { Text = "Close" };
         close.Click += (_, _) => Close();
         var layout = new DynamicLayout { Padding = 12, Spacing = new Eto.Drawing.Size(8, 8) };
         var tasks = lab.GetType().GetProperty("Tasks")!.GetValue(lab) as string;
         if (!string.IsNullOrWhiteSpace(tasks)) layout.AddRow(new Label { Text = tasks, Wrap = WrapMode.Word });
         layout.AddRow(start, reset, null, close);
-        layout.AddRow(new Label { Text = "Device" }, devices, state, power, null);
+        layout.AddRow(new Label { Text = "Device" }, devices, state, power, settings, null);
         layout.AddRow(diagram);
         layout.AddRow(links);
         layout.Add(consoleHost, yscale: true);
@@ -157,6 +164,7 @@ internal sealed class GtkNetworkLabDialog : Form
         Closed += (_, _) =>
         {
             timer.Stop();
+            Run("DisconnectAdapters");
             timer.Dispose();
             ClearConsoles();
         };

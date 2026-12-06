@@ -325,19 +325,49 @@ internal sealed partial class NetworkTopologyDesigner : Form
             return;
         }
         if (id == cableStart) return;
-        from.SelectedIndex = Array.FindIndex(endpoints, endpoint => endpoint.DeviceId == cableStart);
-        to.SelectedIndex = Array.FindIndex(endpoints, endpoint => endpoint.DeviceId == id);
-        chooseCable = false;
-        canvas.CableMode = false;
+        string firstDevice = cableStart;
         cableStart = null;
-        toolStatus.Text = "Choose available interfaces on the right, then click Connect Interfaces.";
+        // Open the picker after GTK finishes dispatching the canvas mouse event.
+        Application.Instance.AsyncInvoke(() => Edit(() => PickCablePorts(firstDevice, id)));
+    }
+
+    private void PickCablePorts(string firstDevice, string secondDevice)
+    {
+        if (!chooseCable || IsDisposed) return;
+        var leftPorts = endpoints.Where(endpoint => endpoint.DeviceId == firstDevice).ToArray();
+        var rightPorts = endpoints.Where(endpoint => endpoint.DeviceId == secondDevice).ToArray();
+        if (leftPorts.Length == 0 || rightPorts.Length == 0)
+        {
+            toolStatus.Text = "Both devices must have an available interface. Click the first device.";
+            return;
+        }
+
+        var dialog = new Dialog<bool> { Title = "Connect Interfaces", Resizable = false };
+        var left = new DropDown { DataStore = leftPorts.Select(port => port.Caption).ToArray(), SelectedIndex = 0 };
+        var right = new DropDown { DataStore = rightPorts.Select(port => port.Caption).ToArray(), SelectedIndex = 0 };
+        var apply = Button("Connect", () => dialog.Close(true));
+        var cancel = Button("Cancel", () => dialog.Close(false));
+        dialog.DefaultButton = apply;
+        dialog.AbortButton = cancel;
+        var layout = new DynamicLayout { Padding = 12, Spacing = new Size(8, 8) };
+        layout.AddRow(new Label { Text = "From" }, left);
+        layout.AddRow(new Label { Text = "To" }, right);
+        layout.AddRow(null, apply, cancel);
+        dialog.Content = layout;
+        if (dialog.ShowModal(this))
+            ConnectEndpoints(leftPorts[left.SelectedIndex], rightPorts[right.SelectedIndex]);
+        else
+            toolStatus.Text = "Click the first device, then the second device.";
     }
 
     private void ConnectSelectedInterfaces()
     {
         if (from.SelectedIndex < 0 || to.SelectedIndex < 0) return;
-        var left = endpoints[from.SelectedIndex];
-        var right = endpoints[to.SelectedIndex];
+        ConnectEndpoints(endpoints[from.SelectedIndex], endpoints[to.SelectedIndex]);
+    }
+
+    private void ConnectEndpoints(Endpoint left, Endpoint right)
+    {
         Replace("AddCable", working.ToJsonString(), left.DeviceId, left.Port, right.DeviceId, right.Port);
         SetTool(null, false);
     }
@@ -347,6 +377,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
     private void Replace(string operation, params object[] args)
     {
         working = JsonNode.Parse((string)Call(operation, args)!)!.AsObject();
+        RunLab("DisconnectAdapters");
         lab = null;
         canvas.LinkStates = null;
         if (operation == "Import") CloseConsoles();

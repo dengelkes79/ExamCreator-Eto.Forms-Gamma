@@ -204,6 +204,8 @@ internal sealed class GtkDeviceConsole : Panel
         scrollTimer.Start();
     }
 
+    internal void StopScrolling() => scrollTimer.Stop();
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
