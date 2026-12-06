@@ -209,6 +209,7 @@ internal sealed class GtkNetworkLabDialog : Form
 
     private void ClearConsoles()
     {
+        foreach (var console in consoles.Values) console.StopScrolling();
         consoleHost.Content = null;
         foreach (var console in consoles.Values) console.Dispose();
         consoles.Clear();
@@ -223,7 +224,11 @@ internal sealed class GtkNetworkLabDialog : Form
                 command => (string)Run("Execute", current.id, command)!,
                 prefix => (string?)Run("CommandHelp", current.id, prefix),
                 input => (string)Run("CompleteCommand", current.id, input)!);
-        consoleHost.Content = console;
+        if (!ReferenceEquals(consoleHost.Content, console))
+        {
+            if (consoleHost.Content is GtkDeviceConsole previous) previous.StopScrolling();
+            consoleHost.Content = console;
+        }
         console.UpdatePrompt();
         if (Visible) console.FocusInput();
         UpdateStatus();

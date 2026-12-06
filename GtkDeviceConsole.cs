@@ -22,6 +22,7 @@ internal sealed class GtkDeviceConsole : Panel
     private bool rendering;
     private readonly UITimer scrollTimer = new() { Interval = .04 };
     private int scrollPasses;
+    private bool scrollTimerDisposed;
 
     internal GtkDeviceConsole(Func<string> getPrompt, Func<string, string> execute,
         Func<string, string?> commandHelp, Func<string, string> complete)
@@ -32,6 +33,11 @@ internal sealed class GtkDeviceConsole : Panel
         this.complete = complete;
         StyleTerminal(terminal);
         scrollTimer.Elapsed += (_, _) => ScrollToPrompt();
+        if (terminal.ControlObject is Gtk.Widget widget)
+        {
+            widget.Mapped += (_, _) => KeepCaretVisible();
+            widget.Unmapped += (_, _) => StopScrolling();
+        }
         terminal.TextChanged += (_, _) => ReadInput();
         terminal.KeyDown += (_, e) =>
         {
@@ -207,38 +213,60 @@ internal sealed class GtkDeviceConsole : Panel
 
     private void KeepCaretVisible()
     {
-        if (!terminal.Loaded) return;
+        if (scrollTimerDisposed || !terminal.Loaded) return;
         // GTK updates a large TextView in batches after replacing its buffer.
         scrollPasses = 3;
         scrollTimer.Start();
     }
 
-    internal void StopScrolling() => scrollTimer.Stop();
+    internal void StopScrolling()
+    {
+        scrollPasses = 0;
+        if (!scrollTimerDisposed) scrollTimer.Stop();
+    }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
+        if (disposing && !scrollTimerDisposed)
         {
-            scrollTimer.Stop();
+            StopScrolling();
+            scrollTimerDisposed = true;
             scrollTimer.Dispose();
         }
         base.Dispose(disposing);
     }
 
+    private Gtk.ScrolledWindow? GetMappedScroller()
+    {
+        if (scrollTimerDisposed || IsDisposed || terminal.IsDisposed || terminal.ControlObject is not Gtk.Widget widget ||
+            widget.Handle == IntPtr.Zero || !widget.IsMapped) return null;
+        for (Gtk.Widget? parent = widget; parent != null; parent = parent.Parent)
+            if (parent is Gtk.ScrolledWindow scroller && scroller.Handle != IntPtr.Zero && scroller.IsMapped)
+                return scroller;
+        return null;
+    }
+
     private void ScrollToPrompt()
     {
-        if (--scrollPasses <= 0) scrollTimer.Stop();
-        if (terminal.IsDisposed || !terminal.Loaded) return;
-        if (terminal.ControlObject is Gtk.TextView view && view.Parent is Gtk.ScrolledWindow scroller)
+        if (scrollPasses <= 0) return;
+        try
         {
-            var vertical = scroller.Vadjustment;
+            if (GetMappedScroller()?.Vadjustment is not { } vertical || vertical.Handle == IntPtr.Zero)
+            {
+                StopScrolling();
+                return;
+            }
+
             vertical.Value = Math.Max(vertical.Lower, vertical.Upper - vertical.PageSize);
+            if (--scrollPasses == 0) scrollTimer.Stop();
         }
-        else
+        catch (Exception error)
         {
-            terminal.ScrollToEnd();
+            StopScrolling();
+            Console.Error.WriteLine($"GTK console autoscroll failed: {error}");
         }
     }
+
     private void Render()
     {
         rendering = true;
