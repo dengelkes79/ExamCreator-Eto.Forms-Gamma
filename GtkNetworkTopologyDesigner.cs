@@ -19,9 +19,9 @@ internal sealed partial class NetworkTopologyDesigner : Form
     private readonly Type authoring;
     private JsonObject working;
     private readonly TopologyDesignerCanvas canvas = new();
-    private readonly GridView summary = MakeGrid("Device", "Type");
+    private readonly StackLayout summary = new() { Spacing = 4, HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly Label counts = new();
-    private readonly GridView ipMap = MakeGrid("Device", "Interface", "Address");
+    private readonly StackLayout ipMap = new() { Spacing = 4, HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly RadioButtonList family = new() { DataStore = new[] { "IPv4", "IPv6" }, SelectedIndex = 0 };
     private readonly DropDown from = new();
     private readonly DropDown to = new();
@@ -40,9 +40,6 @@ internal sealed partial class NetworkTopologyDesigner : Form
         this.authoring = authoring;
         catalog = JsonSerializer.Deserialize<Component[]>((string)Call("ComponentCatalog")!)!;
         canvas.SetArtworkProvider(authoring);
-        summary.Columns.Insert(0, new GridColumn { DataCell = new ImageViewCell(2), Width = 32, AutoSize = false });
-        ipMap.Columns[1].Width = 70;
-        ipMap.Columns[2].HeaderText = "IP Address (IPv4)";
         working = initial?.DeepClone().AsObject() ?? new JsonObject();
         working["Devices"] ??= new JsonArray();
         working["Links"] ??= new JsonArray();
@@ -62,33 +59,26 @@ internal sealed partial class NetworkTopologyDesigner : Form
             Edit(() => ImportTopology(picker.FileName, preload.Checked == true));
         }
         void SelectTool() => SetTool(null, false);
-        void CableTool() => SetTool(null, true);
+        void CableTool() => SetTool(null, !chooseCable);
         void InsertText()
         {
             SetTool(null, false);
-            insertLabel = true;
+            canvas.LabelMode = insertLabel = true;
             toolStatus.Text = "Click empty canvas space to place a text label.";
         }
         var start = ToolbarButton("Start All Devices", "Start All Devices", "media-playback-start", () => Edit(() =>
         {
             EnsureLab();
-            ChangeSimulationMode(Realtime);
+            simulationRunning = true;
             RunLab("StartAll");
             RefreshLinkLights();
         }));
         var consoles = ToolbarButton("Open All Consoles", "Open All Consoles", "utilities-terminal", () => OpenConsoles(null));
-        var analyzer = ToolbarButton("Routing Analyzer", "Routing Analyzer", "network-workgroup", ShowRoutingAnalyzer);
-        var play = ToolbarButton("", "Play", "media-playback-start", () => ChangeSimulationMode(Realtime));
-        var pause = ToolbarButton("", "Pause", "media-playback-pause", () => ChangeSimulationMode(Paused));
-        var stop = ToolbarButton("", "Stop", "media-playback-stop", () => ChangeSimulationMode(Stopped));
-        play.Enabled = false;
-        simulationMode.SelectedIndexChanged += (_, _) =>
-        {
-            play.Enabled = simulationMode.SelectedIndex != Realtime;
-            pause.Enabled = simulationMode.SelectedIndex == Realtime;
-            stop.Enabled = simulationMode.SelectedIndex != Stopped;
-        };
-        var grading = ToolbarButton("PBQ Grading Rules", "PBQ Grading Rules", "edit-paste", EditGradingRules);
+        var analyzer = FlatAction("Routing Analyzer", ShowRoutingAnalyzer);
+        analyzer.Enabled = false;
+        analyzer.ToolTip = "Switch to Simulation to use routing events and SPAN capture.";
+        simulationMode.SelectedIndexChanged += (_, _) => analyzer.Enabled = CaptureEnabled;
+        var grading = FlatAction("PBQ Grading Rules", EditGradingRules);
         void SaveTopology() => Edit(() =>
         {
             Call("Validate", working.ToJsonString());
@@ -98,7 +88,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
                 : "Topology saved to the question. Save the exam to keep it. Student Preview uses the captured starter configuration.";
         });
         var save = Button("Save Topology", SaveTopology);
-        var cancel = Button("Close", Close);
+        var cancel = Button("Cancel", Close);
 
         canvas.PlaceDevice += point => Edit(() => PlaceSelectedComponent(point));
         canvas.ComponentDropped += (kind, point) => Edit(() =>
@@ -110,6 +100,8 @@ internal sealed partial class NetworkTopologyDesigner : Form
         canvas.DeviceClicked += PickCableDevice;
         canvas.DeviceActivated += id => { if (!insertLabel) OpenConsoles(id); };
         canvas.CanvasClicked += PlaceLabel;
+        canvas.EditLabel += label => ShowLabelEditor(new PointF((float?)label["X"] ?? 0, (float?)label["Y"] ?? 0), label);
+        canvas.DeleteItem += DeleteCanvasItem;
         ConfigureSimulation();
         connect.Click += (_, _) => Edit(ConnectSelectedInterfaces);
         from.SelectedIndexChanged += (_, _) => UpdateConnectButton();
@@ -117,58 +109,105 @@ internal sealed partial class NetworkTopologyDesigner : Form
         family.SelectedIndexChanged += (_, _) => RefreshIpMap();
 
         canvas.ShapePlaced += SaveShape;
-        var drawTools = new TableLayout
+        canvas.DrawFailed += error => toolStatus.Text = "Unable to draw the topology. " + error.GetBaseException().Message;
+        var drawing = new Expander
         {
-            Spacing = new Size(3, 0),
-            Rows = { new TableRow(
-                ToolButton("↖", "Select / Move", SelectTool),
-                ToolButton("□", "Draw rectangle", () => StartShape("Rectangle")),
-                ToolButton("○", "Draw ellipse", () => StartShape("Ellipse")),
-                ToolButton("╱", "Draw annotation line", () => StartShape("Line")),
-                ToolButton("T", "Insert text", InsertText), null) }
+            Header = "Drawing palette",
+            Content = new StackLayout
+            {
+                Orientation = Orientation.Horizontal, Spacing = 3,
+                Items =
+                {
+                    ToolButton("↖", "Select / Move", SelectTool),
+                    ToolButton("□", "Draw rectangle", () => StartShape("Rectangle")),
+                    ToolButton("○", "Draw ellipse", () => StartShape("Ellipse")),
+                    ToolButton("╱", "Draw annotation line", () => StartShape("Line")),
+                    ToolButton("T", "Insert or edit text", InsertText)
+                }
+            }
         };
-
+        undoLayout = ToolbarButton("", "Undo layout edit", "edit-undo", () => RestoreLayout(undoLayouts, redoLayouts));
+        redoLayout = ToolbarButton("", "Redo layout edit", "edit-redo", () => RestoreLayout(redoLayouts, undoLayouts));
         var menu = new TableLayout
         {
-            Spacing = new Size(4, 0),
-            Rows = { new TableRow(
-                MenuButton("File", ("Import Topology…", ImportFromFile), ("Save Topology", SaveTopology),
-                    ("Toggle imported student starter", () =>
-                    {
-                        preload.Checked = preload.Checked != true;
-                        toolStatus.Text = preload.Checked == true ? "Imports will capture a starter if needed." : "Imports will preserve only an existing starter.";
-                    }), ("Close", Close)),
-                MenuButton("Edit", ("Select / Move", SelectTool), ("Draw Cable", CableTool), ("Insert Text", InsertText)),
-                MenuButton("View", ("Fit Canvas", canvas.Fit), ("Routing Analyzer", ShowRoutingAnalyzer), ("Open All Consoles", () => OpenConsoles(null))),
-                MenuButton("Options", ("Set Student Starter", CaptureStudentStarter), ("PBQ Grading Rules", EditGradingRules), ("Router Hardware…", EditRouterHardware)),
-                FlatAction("Insert Text", InsertText),
-                FlatAction("Start All Devices", start.PerformClick),
-                FlatAction("Open All Consoles", consoles.PerformClick),
-                FlatAction("Routing Analyzer", analyzer.PerformClick),
-                MenuButton("Simulation Controls", ("Play", play.PerformClick), ("Pause", pause.PerformClick),
-                    ("Stop", stop.PerformClick), ("Step", StepSimulation)),
-                FlatAction("PBQ Grading Rules", grading.PerformClick), null) }
+            Spacing = new Size(5, 3),
+            Rows =
+            {
+                new TableRow(
+                    MenuButton("File", ("New Topology", NewTopology), ("Import Topology…", ImportFromFile),
+                        ("Save Topology", SaveTopology), ("Print Topology", PrintTopology),
+                        ("Toggle imported student starter", () =>
+                        {
+                            preload.Checked = preload.Checked != true;
+                            toolStatus.Text = preload.Checked == true ? "Imports will capture a starter if needed." : "Imports will preserve only an existing starter.";
+                        }), ("Close", Close)),
+                    MenuButton("Edit", ("Undo layout edit", undoLayout.PerformClick), ("Redo layout edit", redoLayout.PerformClick),
+                        ("Select / Move", SelectTool), ("Draw Cable", CableTool), ("Insert Text", InsertText)),
+                    MenuButton("View", ("Fit Canvas", canvas.Fit), ("Open All Consoles", () => OpenConsoles(null))),
+                    MenuButton("Options", ("Set Student Starter", CaptureStudentStarter), ("Router Hardware…", EditRouterHardware)),
+                    FlatAction("Insert Text", InsertText), start, consoles, analyzer, simulationMode, null)
+            }
+        };
+        var toolbar = new StackLayout
+        {
+            Orientation = Orientation.Horizontal, Spacing = 5,
+            Items = { FlatAction("Simulation controls…", ShowSimulationControls), grading,
+                FlatAction("Close All Consoles", CloseConsoles), undoLayout, redoLayout }
         };
 
         var filter = new TextBox { PlaceholderText = "Search components…" };
         string[] featured = ["Router", "Switch", "Cisco ASA", "PC", "IP Phone", "Call Manager",
             "Server", "Database", "Monitoring", "Cloud", "Backup", "Wireless Access Point", "Layer 3 Switch"];
         var ordered = featured.SelectMany(label => catalog.Where(item => item.Label == label))
-            .Concat(catalog.Where(item => !featured.Contains(item.Label)));
+            .Concat(catalog.Where(item => !featured.Contains(item.Label))).ToArray();
         var buttons = ordered.Select(item => PaletteButton(item.Label, item.Kind, item.Description)).ToArray();
-        var components = new StackLayout { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var components = new StackLayout { Spacing = 2, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         foreach (var button in buttons) components.Items.Add(button);
-        filter.TextChanged += (_, _) =>
+        string category = "Everything";
+        var categoryTitle = new Label { Text = "Components", Font = SystemFonts.Bold(13) };
+        void FilterComponents()
         {
-            foreach (var button in buttons)
-                button.Visible = button.Text.Contains(filter.Text ?? "", StringComparison.OrdinalIgnoreCase);
-        };
-        var palette = new StackLayout
+            for (int i = 0; i < ordered.Length; i++)
+            {
+                var item = ordered[i];
+                string query = filter.Text ?? "";
+                buttons[i].Visible = MatchesCategory(item, category)
+                    && (item.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        || item.Description.Contains(query, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+        Button Category(string glyph, string group) => ToolButton(glyph, group, () =>
         {
-            Width = 220, Spacing = 4, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Items = { HeaderPanel("Components"), drawTools, filter,
-                new StackLayoutItem(new Scrollable { Content = components, Border = BorderType.None, ExpandContentWidth = true }, true), name }
+            category = group;
+            categoryTitle.Text = group == "Everything" ? "Components" : group;
+            FilterComponents();
+        });
+        filter.TextChanged += (_, _) => FilterComponents();
+        var palette = new StackLayout { Spacing = 4, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var paletteDock = new Panel { Width = 250 };
+        var detachPalette = Button("Undock", () => TogglePane(paletteDock, palette, "Components", new Size(300, 620)));
+        var componentTools = new TableLayout
+        {
+            Spacing = new Size(2, 2),
+            Rows =
+            {
+                new TableRow(ToolButton("⠿", "Float categories", detachPalette.PerformClick),
+                    Category("◉", "Routers"), Category("⇄", "Switches"), Category("▣", "Endpoints"),
+                    Category("⬡", "Security"), Category("☷", "Everything"), ToolButton("↝", "Connect / stop connecting", CableTool)),
+                new TableRow(ToolButton("✕", "Delete objects", ToggleDeleteTool), null)
+            }
         };
+        palette.Items.Add(new StackLayout
+        {
+            Orientation = Orientation.Horizontal,
+            Items = { new StackLayoutItem(categoryTitle, true), detachPalette }
+        });
+        palette.Items.Add(componentTools);
+        palette.Items.Add(drawing);
+        palette.Items.Add(filter);
+        palette.Items.Add(new StackLayoutItem(PaneScroller(components), true));
+        palette.Items.Add(name);
+        paletteDock.Content = palette;
         var cableOptions = new StackLayout
         {
             Spacing = 4, HorizontalContentAlignment = HorizontalAlignment.Stretch, Visible = false,
@@ -179,48 +218,34 @@ internal sealed partial class NetworkTopologyDesigner : Form
             Orientation = Orientation.Horizontal, Spacing = 6,
             Items = { new StackLayoutItem(null, true), save, cancel }
         };
-        var inspector = new StackLayout
-        {
-            Width = 292, Spacing = 5, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Items = { HeaderPanel("Topology Summary"), counts, new StackLayoutItem(summary, true), cableOptions,
-                HeaderPanel("IP Map"), family, new StackLayoutItem(ipMap, true), footer }
-        };
+        var inspectorDock = new Panel { Width = 300 };
+        var inspector = new StackLayout { Spacing = 5, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        inspector.Items.Add(Button("Undock", () => TogglePane(inspectorDock, inspector, "Topology Summary and IP Map", new Size(360, 660))));
+        inspector.Items.Add(HeaderPanel("Topology Summary"));
+        inspector.Items.Add(counts);
+        inspector.Items.Add(new StackLayoutItem(PaneScroller(summary), true));
+        inspector.Items.Add(cableOptions);
+        inspector.Items.Add(HeaderPanel("IP Map"));
+        inspector.Items.Add(family);
+        inspector.Items.Add(BuildIpLegend());
+        inspector.Items.Add(new StackLayoutItem(PaneScroller(ipMap), true));
+        inspectorDock.Content = inspector;
         cableInspector = cableOptions;
-        undoLayout = ToolbarButton("", "Undo layout edit", "edit-undo", () => RestoreLayout(undoLayouts, redoLayouts));
-        redoLayout = ToolbarButton("", "Redo layout edit", "edit-redo", () => RestoreLayout(redoLayouts, undoLayouts));
-        var toolbar = new StackLayout
-        {
-            Orientation = Orientation.Horizontal, Spacing = 4,
-            Items =
-            {
-                ToolbarButton("", "New Topology", "document-new", NewTopology),
-                ToolbarButton("", "Import Topology", "folder-open", ImportFromFile),
-                ToolbarButton("", "Save Topology", "document-save", SaveTopology),
-                ToolbarButton("", "Print Topology", "document-print", PrintTopology),
-                ToolbarSeparator(), undoLayout, redoLayout, ToolbarSeparator(),
-                ToolbarButton("", "Select / Move", "input-mouse", SelectTool),
-                ToolbarButton("", "Draw rectangle", "edit-select-all", () => StartShape("Rectangle")),
-                ToolbarButton("", "Fit Canvas", "zoom-fit-best", canvas.Fit), ToolbarSeparator(),
-                ToolbarButton("", "Draw Cable", "insert-link", CableTool),
-                ToolbarButton("", "Insert Text", "insert-text", InsertText),
-                ToolbarSeparator(), start, consoles, analyzer, ToolbarSeparator(),
-                simulationMode, ToolbarSeparator(), play, pause, stop, ToolbarSeparator(), grading
-            }
-        };
         var panes = new StackLayout
         {
             Orientation = Orientation.Horizontal, Spacing = 5, VerticalContentAlignment = VerticalAlignment.Stretch,
-            Items = { palette, new StackLayoutItem(canvas, true), inspector }
+            Items = { paletteDock, new StackLayoutItem(canvas, true), inspectorDock }
         };
         Content = new StackLayout
         {
-            Padding = 5, Spacing = 5, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Items = { menu, toolbar, new StackLayoutItem(panes, true), toolStatus }
+            Padding = 8, Spacing = 5, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Items = { menu, toolbar, new StackLayoutItem(panes, true), toolStatus, footer }
         };
         StyleDesigner(menu, toolbar, palette, inspector);
         ConfigureLayoutHistory();
         RefreshTopology();
         canvas.Fit();
+        if (Devices.Length > 0) Edit(EnsureLab);
     }
 
     private void CaptureStudentStarter() => Edit(() =>
@@ -241,21 +266,11 @@ internal sealed partial class NetworkTopologyDesigner : Form
 
     private JsonObject[] Devices => working["Devices"]!.AsArray().OfType<JsonObject>().ToArray();
     private JsonObject[] Links => working["Links"]!.AsArray().OfType<JsonObject>().ToArray();
-    private static GridView MakeGrid(params string[] headings)
-    {
-        var grid = new GridView { ShowHeader = true };
-        for (int index = 0; index < headings.Length; index++)
-            grid.Columns.Add(new GridColumn { HeaderText = headings[index], DataCell = new TextBoxCell(index),
-                Resizable = true, AutoSize = false, Expand = index == headings.Length - 1,
-                Width = index == headings.Length - 1 ? 167 : 58 });
-        return grid;
-    }
-
     private static Panel HeaderPanel(string text) => new()
     {
-        BackgroundColor = Color.FromArgb(222, 230, 243),
+        BackgroundColor = Colors.Transparent,
         Padding = new Padding(6, 4),
-        Content = new Label { Text = text, Font = SystemFonts.Bold(11) }
+        Content = new Label { Text = text, Font = SystemFonts.Bold(13) }
     };
 
     private static Gtk.CssProvider? designerCss;
@@ -276,9 +291,9 @@ internal sealed partial class NetworkTopologyDesigner : Form
             .gamma-topology-menu button { background: none; border-color: transparent; box-shadow: none; min-width: 0; padding: 2px 8px; }
             .gamma-topology-toolbar { background-color: #e9eaec; border: 1px solid #a8adb4; padding: 3px; }
             .gamma-topology-toolbar button, .gamma-topology-pane button { min-width: 0; padding: 2px 6px; }
-            .gamma-topology-pane { background-color: #f5f5f6; border: 1px solid #9298a2; padding: 4px; }
+            .gamma-topology-pane { background-color: #fafafa; border: 1px solid #d2d2d2; padding: 4px; }
             .gamma-topology-pane treeview header button { background: #cfdaef; color: #17202c; }
-            button.gamma-topology-component { background: #d3e4f9; color: #162232; border: 1px solid #9cadc2; border-radius: 0; padding: 0 6px; }
+            button.gamma-topology-component { background: #edf6fc; color: #162232; border: 1px solid #9cadc2; border-radius: 4px; padding: 0 6px; }
             button.gamma-topology-component:hover { background: #bcd6f4; }
             """);
         Gtk.StyleContext.AddProviderForScreen(Gdk.Screen.Default, css, 800);
@@ -320,19 +335,6 @@ internal sealed partial class NetworkTopologyDesigner : Form
         return button;
     }
 
-    private static void AlignPaletteLabel(Gtk.Widget widget)
-    {
-        if (widget is Gtk.Label label)
-        {
-            label.Xalign = 0;
-            label.Ellipsize = Pango.EllipsizeMode.End;
-        }
-        else if (widget is Gtk.Container container)
-        {
-            foreach (var child in container.Children) AlignPaletteLabel(child);
-        }
-    }
-
     private Button PaletteButton(string label, string kind, string description)
     {
         var button = Button(label, () => SetTool(kind, false));
@@ -343,7 +345,6 @@ internal sealed partial class NetworkTopologyDesigner : Form
         if (button.ControlObject is Gtk.Widget native)
         {
             native.StyleContext.AddClass("gamma-topology-component");
-            AlignPaletteLabel(native);
             Gtk.Drag.SourceSet(native, Gdk.ModifierType.Button1Mask,
                 new[] { new Gtk.TargetEntry("UTF8_STRING", (Gtk.TargetFlags)0, 0) }, Gdk.DragAction.Copy);
             native.DragBegin += (_, _) => canvas.DraggedComponent = kind;
@@ -355,13 +356,15 @@ internal sealed partial class NetworkTopologyDesigner : Form
 
     private void SetTool(string? kind, bool cable)
     {
+        deleteMode = false;
+        canvas.DeleteMode = false;
         component = kind;
         canvas.PlacementMode = kind != null;
         chooseCable = cable;
         canvas.ShapeTool = null;
         if (cableInspector != null) cableInspector.Visible = cable;
         canvas.CableMode = cable;
-        insertLabel = false;
+        canvas.LabelMode = insertLabel = false;
         cableStart = null;
         toolStatus.Text = kind != null ? $"Click the canvas to place a {kind.ToLowerInvariant()}." :
             cable ? "Click the first device, then the second device." : "Select and drag a device to move it.";
@@ -414,22 +417,27 @@ internal sealed partial class NetworkTopologyDesigner : Form
             return;
         }
 
-        var dialog = new Dialog<bool> { Title = "Connect Interfaces", Resizable = false };
-        var left = new DropDown { DataStore = leftPorts.Select(port => port.Caption).ToArray(), SelectedIndex = 0 };
-        var right = new DropDown { DataStore = rightPorts.Select(port => port.Caption).ToArray(), SelectedIndex = 0 };
-        var apply = Button("Connect", () => dialog.Close(true));
-        var cancel = Button("Cancel", () => dialog.Close(false));
-        dialog.DefaultButton = apply;
-        dialog.AbortButton = cancel;
-        var layout = new DynamicLayout { Padding = 12, Spacing = new Size(8, 8) };
-        layout.AddRow(new Label { Text = "From" }, left);
-        layout.AddRow(new Label { Text = "To" }, right);
-        layout.AddRow(null, apply, cancel);
-        dialog.Content = layout;
-        if (dialog.ShowModal(this))
-            ConnectEndpoints(leftPorts[left.SelectedIndex], rightPorts[right.SelectedIndex]);
-        else
-            toolStatus.Text = "Click the first device, then the second device.";
+        ShowTool("Connect Interfaces", () =>
+        {
+            var dialog = new Form { Title = "Connect Interfaces", ClientSize = new Size(430, 145), Resizable = false };
+            var left = new DropDown { DataStore = leftPorts.Select(port => port.Caption).ToArray(), SelectedIndex = 0 };
+            var right = new DropDown { DataStore = rightPorts.Select(port => port.Caption).ToArray(), SelectedIndex = 0 };
+            var apply = Button("Connect", () => Edit(() =>
+            {
+                var a = leftPorts[left.SelectedIndex];
+                var b = rightPorts[right.SelectedIndex];
+                if (endpoints.Any(port => port.DeviceId == a.DeviceId && port.Port == a.Port) &&
+                    endpoints.Any(port => port.DeviceId == b.DeviceId && port.Port == b.Port))
+                    ConnectEndpoints(a, b);
+                dialog.Close();
+            }));
+            var layout = new DynamicLayout { Padding = 12, Spacing = new Size(8, 8) };
+            layout.AddRow(new Label { Text = "From" }, left);
+            layout.AddRow(new Label { Text = "To" }, right);
+            layout.AddRow(null, apply, Button("Cancel", dialog.Close));
+            dialog.Content = layout;
+            return dialog;
+        });
     }
 
     private void ConnectSelectedInterfaces()
@@ -449,12 +457,9 @@ internal sealed partial class NetworkTopologyDesigner : Form
     private void Replace(string operation, params object[] args)
     {
         working = JsonNode.Parse((string)Call(operation, args)!)!.AsObject();
-        RunLab("DisconnectAdapters");
-        lab = null;
-        canvas.LinkStates = null;
         if (operation == "Import") CloseConsoles();
-        else if (consoleWindows.Count > 0) EnsureLab();
         working["Links"] ??= new JsonArray();
+        ResetDesignerLab(preservePower: operation != "Import");
         RefreshTopology();
     }
 
@@ -463,6 +468,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
         try { action(); }
         catch (Exception error)
         {
+            Console.Error.WriteLine(error);
             MessageBox.Show(this, error.GetBaseException().Message, "Network Topology Designer");
         }
     }
@@ -492,39 +498,11 @@ internal sealed partial class NetworkTopologyDesigner : Form
         from.DataStore = endpoints.Select(endpoint => endpoint.Caption).ToArray();
         to.DataStore = endpoints.Select(endpoint => endpoint.Caption).ToArray();
         UpdateConnectButton();
-        counts.Text = $"{devices.Length} devices · {links.Length} connections";
-        summary.DataStore = devices.Select(device =>
-            new object?[] { (string?)device["Name"] ?? "", (string?)device["Kind"] ?? "",
-                canvas.ComponentIcon((string?)device["Kind"])?.WithSize(24, 24) }).ToArray();
         canvas.Shapes = (working["DrawingShapes"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToArray();
         canvas.TextLabels = (working["CanvasLabels"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToArray();
         canvas.SetTopology(devices, links);
-        RefreshIpMap();
+        RefreshInspector();
     }
 
-    private void RefreshIpMap()
-    {
-        bool ipv6 = family.SelectedIndex == 1;
-        ipMap.Columns[2].HeaderText = ipv6 ? "IP Address (IPv6)" : "IP Address (IPv4)";
-        ipMap.DataStore = Devices.SelectMany(device =>
-        {
-            var config = device["Cli"]?["Running"] as JsonObject;
-            var ports = (device["Interfaces"] as JsonArray ?? new JsonArray()).Select(port => (string)port!)
-                .Concat(config?.Select(entry => entry.Key) ?? []).Distinct(StringComparer.OrdinalIgnoreCase);
-            return ports.Select(port =>
-            {
-                var entry = config?[port];
-                string? address = (string?)entry?[ipv6 ? "Ipv6Address" : "Address"];
-                string mask = ipv6 ? "" : (string?)entry?["Mask"] ?? "";
-                string state = (bool?)entry?["AdminUp"] == true ? "" : " (shutdown)";
-                string displayPort = port.Replace("GigabitEthernet", "Gi", StringComparison.OrdinalIgnoreCase)
-                    .Replace("FastEthernet", "Fa", StringComparison.OrdinalIgnoreCase)
-                    .Replace("Ethernet", "Eth", StringComparison.OrdinalIgnoreCase);
-                return new[] { (string?)device["Name"] ?? "", displayPort,
-                    (string.IsNullOrWhiteSpace(address) ? "unassigned" : (address + " " + mask).Trim()) + state };
-            });
-        }).ToArray();
-    }
 }
 #endif
-

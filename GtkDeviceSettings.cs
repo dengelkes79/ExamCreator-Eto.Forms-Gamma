@@ -10,45 +10,92 @@ using Eto.Forms;
 
 namespace ExamCreator_Eto.Forms;
 
-internal sealed partial class GtkDeviceSettings : Dialog
+internal sealed partial class GtkDeviceSettings : Form
 {
     private readonly string id;
     private readonly Func<string, object[], object?> run;
     private readonly Action changed;
+    private readonly Func<object?>? getLab;
+    private readonly Action<string>? changedDevice;
+    private TabControl? addressTabs;
+    private Panel? addressHost;
+    private TabPage? configPage;
+    private TextBox? hostName;
     private readonly CancellationTokenSource lifetime = new();
     private readonly TabControl tabs = new();
     private readonly Label status = new() { Wrap = WrapMode.Word };
 
-    internal GtkDeviceSettings(string id, Func<string, object[], object?> run, Action changed)
+    internal static bool HasHostWindow(string? kind) => kind is "PC" or "Workstation" or "Laptop" or "ThinClient"
+        or "Server" or "DNSServer" or "DHCPServer" or "WebServer" or "MailServer" or "SyslogCollector" or "Printer";
+    internal static bool HasDeviceWindow(string? kind) => HasHostWindow(kind) || IsWirelessInfrastructure(kind);
+    private static bool IsWirelessInfrastructure(string? kind) => kind is "WirelessAP" or "WirelessLANController";
+    private static bool IsPc(string kind) => kind is "PC" or "Workstation" or "Laptop" or "ThinClient";
+
+    internal GtkDeviceSettings(string id, Func<string, object[], object?> run, Action changed, Func<object?>? getLab = null, Action<string>? changedDevice = null)
     {
         this.id = id;
         this.run = run;
         this.changed = changed;
+        this.getLab = getLab;
+        this.changedDevice = changedDevice;
         var snapshot = Settings();
         string kind = (string)snapshot["Kind"]!;
-        Title = (string?)snapshot["Name"] + " — Device Configuration";
-        ClientSize = new Size(650, 500);
+        bool hostWindow = HasHostWindow(kind) && getLab != null;
+        SetDeviceTitle(snapshot, kind, hostWindow);
+        ClientSize = hostWindow ? new Size(840, 610) : new Size(650, 500);
+        if (hostWindow) MinimumSize = new Size(550, 450);
         Resizable = true;
-        Closed += (_, _) => { lifetime.Cancel(); lifetime.Dispose(); };
+        Closing += (_, _) => printersWindow?.Close();
+        Closed += (_, _) =>
+        {
+            if (lifetime.IsCancellationRequested) return;
+            lifetime.Cancel();
+            lifetime.Dispose();
+        };
 
         bool endpoint = kind is "PC" or "Workstation" or "Laptop" or "ThinClient" or "Server" or "Printer"
             or "DNSServer" or "DHCPServer" or "SyslogCollector" or "WebServer" or "MailServer" or "IPPhone" or "CallManager";
+        if (hostWindow) CreateHostConfig(snapshot, kind);
         if (endpoint || kind == "Cloud") AddressTabs(snapshot, kind);
+        if (hostWindow)
+        {
+            if (kind is "Printer" or "DHCPServer" or "SyslogCollector" && addressTabs?.Pages.Count == 1 &&
+                addressHost != null)
+            {
+                var ipv4 = addressTabs.Pages[0].Content;
+                addressTabs.Pages[0].Content = null;
+                addressHost.Content = ipv4;
+            }
+            addressTabs = null;
+        }
         if (kind == "Cloud") CloudTab(snapshot);
-        if (kind == "DNSServer") DnsTab(snapshot);
+        if (kind == "DNSServer" && !hostWindow) DnsTab(snapshot);
         if (kind == "DHCPServer") DhcpTab(snapshot);
         if (kind == "WebServer") HttpTab(snapshot);
         if (kind == "Server") AaaTab(snapshot);
-        if (kind == "MailServer") MailServerTab(snapshot);
+        if (kind == "MailServer" && !hostWindow) MailServerTab(snapshot);
         if (kind is "IPPhone" or "CallManager") VoiceTab(snapshot, kind == "CallManager");
-        if (kind is "WirelessAP" or "WirelessLANController") WirelessTab(snapshot, kind == "WirelessLANController");
-        if (kind == "Laptop") WifiTab();
-        if (kind is "PC" or "Workstation" or "Laptop" or "ThinClient")
+        if (IsWirelessInfrastructure(kind)) AddWirelessInfrastructure(snapshot, kind);
+        if (hostWindow)
         {
-            DesktopTab();
-            MailClientTab(snapshot);
+            if (kind is not ("DHCPServer" or "SyslogCollector" or "Printer")) AddHostDesktop(kind);
+            if (kind == "DNSServer") DnsTab(snapshot);
+            if (kind == "MailServer") MailServerTab(snapshot, "Services");
+            if (kind == "SyslogCollector") AddHostSyslog();
+            if (kind == "Printer") AddPrinterTabs();
+            string initial = kind switch { "DHCPServer" or "Printer" => "Config", "MailServer" => "Services", "SyslogCollector" => "Syslog", _ => "Desktop" };
+            Shown += (_, _) =>
+            {
+                var page = tabs.Pages.FirstOrDefault(item => item.Text == initial);
+                if (page != null) tabs.SelectedIndex = tabs.Pages.IndexOf(page);
+            };
         }
-        if (kind == "Printer")
+        else
+        {
+            if (kind == "Laptop") tabs.Pages.Add(new TabPage { Text = "Wi-Fi", Content = WifiPage() });
+            if (IsPc(kind)) tabs.Pages.Add(new TabPage { Text = "Mail Client", Content = MailClientPage(snapshot) });
+        }
+        if (kind == "Printer" && !hostWindow)
         {
             var output = new TextArea { ReadOnly = true };
             var refresh = Button("Refresh", () => output.Text = Action("printer", [], false));
@@ -66,7 +113,7 @@ internal sealed partial class GtkDeviceSettings : Dialog
             } });
 
         var close = Button("Close", Close);
-        AbortButton = close;
+        KeyDown += (_, e) => { if (e.Key == Keys.Escape) Close(); };
         Content = new TableLayout
         {
             Padding = 12, Spacing = new Size(6, 8),
@@ -91,13 +138,16 @@ internal sealed partial class GtkDeviceSettings : Dialog
     private static string Selected(DropDown drop) =>
         drop.SelectedIndex >= 0 && drop.DataStore is IEnumerable<string> options
             ? options.ElementAtOrDefault(drop.SelectedIndex) ?? "" : "";
-    private void AddTab(string title, params (string Label, Control Control)[] rows)
+    private void AddTab(string title, params (string Label, Control Control)[] rows) =>
+        (addressTabs ?? tabs).Pages.Add(new TabPage { Text = title, Content = SettingsPage(rows) });
+
+    private static Control SettingsPage(params (string Label, Control Control)[] rows)
     {
         var layout = new DynamicLayout { Padding = 12, Spacing = new Size(8, 8) };
         foreach (var (label, control) in rows)
             layout.AddRow(new Label { Text = label }, control);
         layout.Add(null, yscale: true);
-        tabs.Pages.Add(new TabPage { Text = title, Content = new Scrollable { Content = layout } });
+        return new Scrollable { Content = layout, ExpandContentWidth = true };
     }
 
     private string Action(string operation, (string Key, JsonNode? Value)[] values, bool notify = true)
@@ -166,7 +216,7 @@ internal sealed partial class GtkDeviceSettings : Dialog
         }
         AddTab("IPv4", ("Interface", port), ("Addressing", addressing), ("Address", address), ("Subnet mask", mask),
             ("Default gateway", gateway), ("DNS server", dns), ("", enabled), ("", actions));
-        if (kind == "Cloud") return;
+        if (kind == "Cloud" || getLab != null && kind is ("DHCPServer" or "SyslogCollector" or "Printer")) return;
 
         var port6 = Select(ports);
         var mode = Select(["Static", "Automatic (SLAAC / DHCPv6)", "Clear"]);
@@ -311,62 +361,16 @@ internal sealed partial class GtkDeviceSettings : Dialog
             Apply("http", ("enabled", enabled.Checked == true), ("page", page.Text)))));
     }
 
-    private void WirelessTab(JsonObject snapshot, bool controller)
-    {
-        var cli = snapshot["Cli"];
-        var settings = controller ? cli?["WirelessController"]?["Wlan"] : cli?["Wireless"];
-        var enabled = Check("Enable WLAN", (bool?)settings?["Enabled"] == true);
-        var ssid = Text(Value(settings, "Ssid"));
-        var password = new PasswordBox();
-        var rows = new List<(string, Control)> { ("", enabled), ("SSID", ssid), ("Passphrase", password) };
-        if (controller)
-        {
-            var port = cli?["Running"]?["Ethernet0"];
-            var address = Text(Value(port, "Address"));
-            var mask = Text(Value(port, "Mask"));
-            var gateway = Text(Value(cli, "DefaultGateway"));
-            var vlan = new NumericStepper { MinValue = 1, MaxValue = 4094, Value = Math.Max(1, (int?)cli?["WirelessController"]?["ClientVlan"] ?? 1) };
-            rows.AddRange([("Management address", address), ("Subnet mask", mask), ("Default gateway", gateway), ("Client VLAN", vlan),
-                ("", Button("Apply", () => Apply("controller", ("enabled", enabled.Checked == true), ("ssid", ssid.Text),
-                    ("passphrase", password.Text), ("address", address.Text), ("mask", mask.Text), ("gateway", gateway.Text), ("vlan", (int)vlan.Value))))]);
-        }
-        else
-        {
-            rows.Add(("", Button("Apply", () => Apply("ap", ("enabled", enabled.Checked == true), ("ssid", ssid.Text), ("passphrase", password.Text)))));
-        }
-        AddTab(controller ? "Controller" : "Wireless", rows.ToArray());
-    }
-
-    private void WifiTab()
-    {
-        var networks = new DropDown();
-        string[] ids = [];
-        void Scan()
-        {
-            var rows = JsonNode.Parse(Action("wifi-scan", [], false))!.AsArray();
-            networks.DataStore = rows.Select(row => (string?)row?["Name"]).ToArray();
-            ids = rows.Select(row => (string)row!["Id"]!).ToArray();
-            if (ids.Length > 0) networks.SelectedIndex = 0;
-        }
-        Scan();
-        var username = Text();
-        var password = new PasswordBox();
-        AddTab("Wi-Fi", ("Network", networks), ("", Button("Scan", Scan)), ("Username (enterprise)", username),
-            ("Passphrase / password", password), ("", new StackLayout { Orientation = Orientation.Horizontal, Spacing = 6,
-                Items = { Button("Join", () =>
-                    { if (networks.SelectedIndex >= 0) Apply("wifi-join", ("ap", ids[networks.SelectedIndex]),
-                        ("username", username.Text), ("passphrase", password.Text)); }),
-                    Button("Disconnect", () => Apply("wifi-leave")) } }));
-    }
-
-    private void DesktopTab()
+    private Control BrowserPage()
     {
         var target = Text();
         var output = new TextArea { ReadOnly = true, Height = 165 };
-        var printer = Text();
-        AddTab("Desktop", ("HTTP address", target), ("", Button("Browse", () =>
-            output.Text = Action("browse", [("destination", target.Text)], false))), ("Response", output),
-            ("Printer address", printer), ("", Button("Print test page", () => Apply("print", ("address", printer.Text)))));
+        var layout = new DynamicLayout { Padding = 10, Spacing = new Size(8, 8) };
+        void Browse() => output.Text = Action("browse", [("destination", target.Text)], false);
+        target.KeyDown += (_, e) => { if (e.Key == Keys.Enter) Browse(); };
+        layout.AddRow(new Label { Text = "Address" }, target, Button("Go", Browse));
+        layout.Add(output, yscale: true);
+        return layout;
     }
 }
 #endif

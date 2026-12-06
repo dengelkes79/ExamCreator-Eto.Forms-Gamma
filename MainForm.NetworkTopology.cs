@@ -41,7 +41,11 @@ public sealed partial class MainForm
             }
             var authoring = GetNetworkAuthoring();
             if (authoring == null) return;
-            var editor = new NetworkTopologyDesigner(authoring, question["NetworkTopology"] as JsonObject) { Owner = this };
+            var editor = new NetworkTopologyDesigner(authoring, question["NetworkTopology"] as JsonObject)
+            {
+                Owner = this,
+                Title = ExamDocument.Value(question, "Name", "Network Lab") + " — Network Topology Designer"
+            };
             topologyDesigners.Add(question, editor);
             editor.TopologySaved += SaveTopology;
             editor.Closed += (_, _) => topologyDesigners.Remove(question);

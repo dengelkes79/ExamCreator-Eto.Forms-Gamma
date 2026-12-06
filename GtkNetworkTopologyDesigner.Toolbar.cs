@@ -68,19 +68,9 @@ internal sealed partial class NetworkTopologyDesigner
             button.Image = image;
         }
         button.ImageNextToText = true;
-        Accessible(button, help);
+
         return button;
     }
-
-    private static void Accessible(Button button, string name)
-    {
-        if (button.ControlObject is Gtk.Widget widget) widget.Accessible.Name = name;
-    }
-
-    private static Panel ToolbarSeparator() => new()
-    {
-        Width = 1, Height = 24, BackgroundColor = Color.FromArgb(165, 170, 176)
-    };
 
     private void ConfigureLayoutHistory()
     {
@@ -150,7 +140,7 @@ internal sealed partial class NetworkTopologyDesigner
         CloseConsoles();
         RunLab("DisconnectAdapters");
         lab = null;
-        canvas.LinkStates = null;
+        canvas.ClearRuntimeState();
         working = new JsonObject { ["Devices"] = new JsonArray(), ["Links"] = new JsonArray() };
         SetTool(null, false);
         RefreshTopology();

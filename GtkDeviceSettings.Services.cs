@@ -47,51 +47,6 @@ internal sealed partial class GtkDeviceSettings
             ("", Buttons(Button("Save user", () => User(false)), Button("Remove user", () => User(true)))), ("Configured", records));
     }
 
-    private void MailServerTab(JsonObject snapshot)
-    {
-        var config = snapshot["Cli"]?["MailServer"];
-        var domain = Text(Value(config, "Domain"));
-        var outgoing = Text(Value(config, "AutoconfigOutgoing"));
-        var incoming = Text(Value(config, "AutoconfigIncoming"));
-        var smtp = Check("Enable SMTP submission", (bool?)config?["SubmissionEnabled"] == true);
-        var imap = Check("Enable IMAP", (bool?)config?["ImapEnabled"] == true);
-        var auth = Check("Require SMTP authentication", (bool?)config?["RequireSubmissionAuthentication"] != false);
-        var relay = Check("Enable relay", (bool?)config?["RelayEnabled"] == true);
-        var username = Text();
-        var password = new PasswordBox();
-        var accounts = new Label();
-        void Refresh() => accounts.Text = string.Join(", ", (Settings()["Cli"]?["MailServer"]?["Accounts"] as JsonObject
-            ?? new JsonObject()).Select(item => item.Key));
-        Refresh();
-        AddTab("Mail Service", ("Domain", domain), ("Published SMTP server", outgoing), ("Published IMAP server", incoming),
-            ("", smtp), ("", imap), ("", auth), ("", relay),
-            ("", Button("Apply service", () => Apply("mail-server", ("domain", domain.Text), ("smtp", smtp.Checked == true),
-                ("imap", imap.Checked == true), ("authentication", auth.Checked == true), ("relay", relay.Checked == true),
-                ("outgoing", outgoing.Text), ("incoming", incoming.Text)))),
-            ("Account", username), ("Password", password), ("", Button("Save account", () =>
-                { Apply("mail-account", ("username", username.Text), ("password", password.Text)); password.Text = ""; Refresh(); })),
-            ("Accounts", accounts));
-    }
-
-    private void MailClientTab(JsonObject snapshot)
-    {
-        var mail = snapshot["Cli"]?["MailClient"];
-        var outgoing = Text(Value(mail, "OutgoingServer"));
-        var incoming = Text(Value(mail, "IncomingServer"));
-        var username = Text(Value(mail, "Username"));
-        var password = new PasswordBox();
-        var to = Text();
-        var subject = Text();
-        var body = new TextArea { Height = 95 };
-        var inbox = new TextArea { Height = 145, ReadOnly = true };
-        AddTab("Mail Client", ("SMTP server", outgoing), ("IMAP server", incoming), ("Username", username),
-            ("", Button("Apply account settings", () => Apply("mail-client", ("outgoing", outgoing.Text),
-                ("incoming", incoming.Text), ("username", username.Text)))), ("Password", password), ("To", to),
-            ("Subject", subject), ("Message", body), ("", Buttons(Button("Send", () =>
-                Apply("mail-send", ("recipient", to.Text), ("subject", subject.Text), ("body", body.Text), ("password", password.Text))),
-                Button("Check inbox", () => inbox.Text = Action("mail-receive", [("password", password.Text)])))), ("Inbox", inbox));
-    }
-
     private void VoiceTab(JsonObject snapshot, bool manager)
     {
         var output = new Label { Wrap = WrapMode.Word };

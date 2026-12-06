@@ -12,59 +12,14 @@ namespace ExamCreator_Eto.Forms;
 internal sealed partial class NetworkTopologyDesigner
 {
     private object? lab;
+    private JsonArray? designerDevices;
     private readonly Dictionary<string, Form> consoleWindows = new(StringComparer.Ordinal);
     private readonly List<(string Id, GtkDeviceConsole Console)> consoleListeners = new();
     private readonly UITimer simulationTimer = new() { Interval = 0.25 };
-    private const int Realtime = 0;
-    private const int Paused = 1;
-    private const int Stopped = 2;
-    private readonly DropDown simulationMode = new() { DataStore = new[] { "Realtime", "Paused", "Stopped" }, SelectedIndex = Realtime };
-    private int previousSimulationMode = Realtime;
-
-    private void ChangeSimulationMode(int mode)
-    {
-        if (simulationMode.SelectedIndex == mode) return;
-        simulationMode.SelectedIndex = mode;
-    }
-
-    private void ApplySimulationMode()
-    {
-        int mode = simulationMode.SelectedIndex;
-        if (mode < 0 || mode == previousSimulationMode) return;
-        int previous = previousSimulationMode;
-        previousSimulationMode = mode;
-        Edit(() =>
-        {
-            if (mode == Stopped)
-            {
-                CloseConsoles();
-                RunLab("DisconnectAdapters");
-                lab = null;
-                canvas.LinkStates = Links.ToDictionary(link => (string)link["Id"]!, _ => false);
-                canvas.Invalidate();
-                toolStatus.Text = "Simulation stopped.";
-            }
-            else if (mode == Paused)
-                toolStatus.Text = "Simulation paused.";
-            else
-            {
-                if (Devices.Length > 0)
-                {
-                    EnsureLab();
-                    if (previous == Stopped) RunLab("StartAll");
-                    TickDesigner();
-                }
-                toolStatus.Text = "Simulation running in realtime.";
-            }
-        });
-    }
-
-    private void StepSimulation() => Edit(() =>
-    {
-        EnsureLab();
-        ChangeSimulationMode(Paused);
-        TickDesigner();
-    });
+    private readonly DropDown simulationMode = new() { DataStore = new[] { "Realtime", "Simulation" }, SelectedIndex = 0 };
+    private bool simulationRunning = true;
+    private bool designerClosing;
+    private int inspectorTicks;
     private bool insertLabel;
 
     private object? RunLab(string operation, params object[] args) =>
@@ -76,42 +31,101 @@ internal sealed partial class NetworkTopologyDesigner
         if (Devices.Length == 0) throw new InvalidOperationException("Add a device or import a topology first.");
         Type type = authoring.Assembly.GetType("CertExamStudio_V2._0.GammaPortableLab", true)!;
         lab = Activator.CreateInstance(type, working.ToJsonString(), true)!;
+        var snapshot = JsonNode.Parse((string)RunLab("Describe")!)!;
+        foreach (var device in snapshot["devices"]!.AsArray())
+            if ((bool?)device?["power"] == true && (string?)device?["state"] != "Off")
+                RunLab("SetPower", (string)device!["id"]!, false);
+        ApplyCaptureMode();
+        RefreshLinkLights();
+        RefreshIpMap();
     }
+
+    private void ResetDesignerLab(bool preservePower = false)
+    {
+        foreach (var host in consoleWindows.Values.OfType<GtkDeviceSettings>().ToArray()) host.Close();
+        var powered = preservePower && RunLab("Describe") is string json
+            ? JsonNode.Parse(json)!["devices"]!.AsArray().Where(device => (bool?)device?["power"] == true &&
+                (string?)device?["state"] != "Off").Select(device => (string)device!["id"]!).ToHashSet()
+            : [];
+        RunLab("DisconnectAdapters");
+        lab = null;
+        canvas.ClearRuntimeState();
+        if (Devices.Length == 0) return;
+        EnsureLab();
+        foreach (var device in Devices)
+            if (powered.Contains((string)device["Id"]!)) RunLab("SetPower", (string)device["Id"]!, true);
+        RefreshLinkLights();
+        RefreshIpMap();
+    }
+
+    private void ShowSimulationControls() => ShowTool("Simulation controls", () =>
+    {
+        var form = new Form { Title = "Simulation controls", ClientSize = new Size(425, 135) };
+        var status = new Label { Text = simulationRunning ? "Running" : "Paused" };
+        var play = Button("Play", () => { simulationRunning = true; status.Text = "Running"; });
+        var pause = Button("Pause", () => { simulationRunning = false; status.Text = "Paused"; });
+        var step = Button("Step", () => Edit(() =>
+        {
+            simulationRunning = false;
+            status.Text = "Paused";
+            EnsureLab();
+            TickDesigner();
+        }));
+        var stop = Button("Stop", () => Edit(() =>
+        {
+            simulationRunning = false;
+            status.Text = "Stopped";
+            CloseConsoles();
+            ResetDesignerLab();
+        }));
+        var layout = new DynamicLayout { Padding = 12, Spacing = new Size(8, 8) };
+        layout.AddRow(status);
+        layout.AddRow(play, pause, step, stop, null, Button("Close", form.Close));
+        form.Content = layout;
+        return form;
+    });
 
     private void ConfigureSimulation()
     {
-        simulationMode.SelectedIndexChanged += (_, _) => ApplySimulationMode();
+        simulationMode.SelectedIndexChanged += (_, _) => Edit(ApplyCaptureMode);
         simulationTimer.Elapsed += (_, _) =>
         {
-            if (simulationMode.SelectedIndex == Realtime)
+            if (!simulationRunning) return;
+            try { TickDesigner(); }
+            catch (Exception error)
             {
-                try
-                {
-                    TickDesigner();
-                }
-                catch (Exception error)
-                {
-                    ChangeSimulationMode(Paused);
-                    toolStatus.Text = error.GetBaseException().Message;
-                }
+                simulationRunning = false;
+                GtkExceptionPopup.Report(this, "Network simulation paused", error);
+                toolStatus.Text = "Simulation paused after an error. " + error.GetBaseException().Message;
             }
         };
         Shown += (_, _) => simulationTimer.Start();
-        Closed += (_, _) =>
+        Closing += (_, _) =>
         {
-            RunLab("DisconnectAdapters");
-            CloseConsoles();
+            if (designerClosing) return;
+            designerClosing = true;
             simulationTimer.Stop();
+            CloseTools();
+            CloseConsoles();
+            RunLab("DisconnectAdapters");
             simulationTimer.Dispose();
         };
     }
 
     private void RefreshLinkLights()
     {
-        if (RunLab("Describe") is not string json) return;
-        canvas.LinkStates = JsonNode.Parse(json)!["links"]!.AsArray().ToDictionary(
+        if (lab == null || RunLab("Describe") is not string json) return;
+        var snapshot = JsonNode.Parse(json)!;
+        designerDevices = snapshot["devices"]!.AsArray();
+        var links = snapshot["links"]!.AsArray().ToDictionary(
             link => (string)link!["id"]!, link => (bool)link!["up"]!);
-        canvas.Invalidate();
+        var power = designerDevices.Where(device => (bool?)device?["power"] == true)
+            .ToDictionary(device => (string)device!["id"]!, device => (string?)device!["state"] ?? "Unknown");
+        var hostnames = designerDevices.OfType<JsonObject>()
+            .Where(device => GtkNetworkDeviceConsole.HasTopologyHostname((string?)device["kind"]))
+            .ToDictionary(device => (string)device["id"]!,
+                device => GtkNetworkDeviceConsole.ReadHostname(lab, (string)device["id"]!));
+        if (canvas.UpdateRuntimeState(links, power, hostnames)) RefreshSummaryLabels();
     }
 
     private void TickDesigner()
@@ -122,6 +136,7 @@ internal sealed partial class NetworkTopologyDesigner
             RunLab("Tick");
         RefreshLinkLights();
         PollConsoleSyslog();
+        if (lab != null && ++inspectorTicks % 4 == 0) RefreshIpMap();
     }
 
     private void PollConsoleSyslog()
@@ -131,6 +146,8 @@ internal sealed partial class NetworkTopologyDesigner
         if (drain == null) return;
         foreach (var group in consoleListeners.GroupBy(listener => listener.Id))
         {
+            if (consoleWindows.GetValueOrDefault(group.Key) is GtkNetworkDeviceConsole deviceConsole)
+                deviceConsole.RefreshBootState();
             var messages = (string)drain.Invoke(lab, new object[] { group.Key })!;
             foreach (var listener in group) listener.Console.AppendSyslog(messages);
         }
@@ -146,88 +163,139 @@ internal sealed partial class NetworkTopologyDesigner
     {
         Edit(() =>
         {
-            string windowKey = id ?? "";
+            if (id == null)
+            {
+                foreach (var device in Devices) OpenConsoles((string)device["Id"]!);
+                return;
+            }
+            string windowKey = id;
             if (consoleWindows.TryGetValue(windowKey, out var existing))
             {
                 if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
                 existing.BringToFront();
                 return;
             }
-            if (simulationMode.SelectedIndex == Stopped)
-            {
-                toolStatus.Text = "Click Play to start the simulation before opening a console.";
-                return;
-            }
             EnsureLab();
             var consoles = Devices.Where(device => id == null || (string?)device["Id"] == id).ToArray();
             if (consoles.Length == 0) return;
+            if (GtkDeviceSettings.HasDeviceWindow((string?)consoles[0]["Kind"]))
+            {
+                var host = new GtkDeviceSettings(id, RunLab, () => SaveHostConfiguration(id), () => lab, SaveDeviceConfiguration) { Owner = this };
+                host.Closed += (_, _) => consoleWindows.Remove(id);
+                consoleWindows.Add(id, host);
+                host.Show();
+                return;
+            }
+            if (GtkNetworkDeviceConsole.Supports((string?)consoles[0]["Kind"]))
+            {
+                var terminal = new GtkDeviceConsole(() => (string)RunLab("Prompt", id)!,
+                    command => ExecuteDesignerCommand(id, command),
+                    prefix => (string?)RunLab("CommandHelp", id, prefix),
+                    input => (string)RunLab("CompleteCommand", id, input)!);
+                var router = new GtkNetworkDeviceConsole(id, terminal, this,
+                    () => designerDevices?.OfType<JsonObject>().FirstOrDefault(device => (string?)device["id"] == id),
+                    () => lab, () => consoleWindows.Values.ToArray(), () => SaveDeviceConfiguration(id), name =>
+                    {
+                        GtkNetworkDeviceConsole.RenameDevice(lab!, id, name);
+                        var device = Devices.Single(item => (string?)item["Id"] == id);
+                        device["Name"] = name;
+                        device["UseDisplayName"] = true;
+                        RefreshLinkLights();
+                        RefreshTopology();
+                    });
+                var routerUpdates = new UITimer { Interval = .4 };
+                routerUpdates.Elapsed += (_, _) => router.RefreshDevice();
+                router.Shown += (_, _) => routerUpdates.Start();
+                router.Closing += (_, _) => { if (!routerUpdates.IsDisposed) routerUpdates.Stop(); };
+                router.Closed += (_, _) =>
+                {
+                    consoleWindows.Remove(id);
+                    consoleListeners.Remove((id, terminal));
+                    if (!routerUpdates.IsDisposed) routerUpdates.Dispose();
+                };
+                consoleWindows.Add(id, router);
+                consoleListeners.Add((id, terminal));
+                router.Show();
+                return;
+            }
             var window = new Form
             {
-                Title = id == null ? "Device Consoles" : (string?)consoles[0]["Name"] + " — Console",
+                Title = (string?)consoles[0]["Name"] + " — Console",
                 ClientSize = new Size(790, 510), Resizable = true, Owner = this
             };
-            var tabs = new TabControl();
-            var terminalViews = consoles.Select(device =>
+            var deviceTerminal = new GtkDeviceConsole(() => (string)RunLab("Prompt", id)!,
+                command => ExecuteDesignerCommand(id, command),
+                prefix => (string?)RunLab("CommandHelp", id, prefix),
+                input => (string)RunLab("CompleteCommand", id, input)!);
+            void ShowSettings() => ShowTool("Device settings " + id, () => new GtkDeviceSettings(id, RunLab, () =>
             {
-                string key = (string)device["Id"]!;
-                var terminal = new GtkDeviceConsole(() => (string)RunLab("Prompt", key)!,
-                    command => ExecuteDesignerCommand(key, command),
-                    prefix => (string?)RunLab("CommandHelp", key, prefix),
-                    input => (string)RunLab("CompleteCommand", key, input)!);
-                if (consoles.Length > 1) tabs.Pages.Add(new TabPage { Text = (string?)device["Name"], Content = terminal });
-                return (Id: key, Console: terminal);
-            }).ToArray();
-            var settings = Button("Device Settings…", () =>
-            {
-                var device = consoles[Math.Max(0, tabs.SelectedIndex)];
-                string key = (string)device["Id"]!;
-                using var configuration = new GtkDeviceSettings(key, RunLab, () =>
+                var current = Devices.Single(item => (string?)item["Id"] == id);
+                var cli = JsonNode.Parse((string)RunLab("Configuration", id)!)!.AsObject();
+                // A live hardware connection belongs to this run.
+                if ((string?)current["Kind"] == "Cloud" && (string?)cli["Cloud"]?["Mode"] != "Simulated")
                 {
-                    var current = Devices.Single(item => (string?)item["Id"] == key);
-                    var cli = JsonNode.Parse((string)RunLab("Configuration", key)!)!.AsObject();
-                    // Hardware connections belong to this run, never to a saved exam.
-                    if ((string?)current["Kind"] == "Cloud" && (string?)cli["Cloud"]?["Mode"] != "Simulated")
-                    {
-                        cli["Cloud"]!["PhysicalAdapter"] = "";
-                        cli["Cloud"]!["Enabled"] = false;
-                    }
-                    current["Cli"] = cli;
-                    RefreshIpMap();
-                });
-                configuration.ShowModal(window);
-            });
-            var close = Button("Close", window.Close);
+                    cli["Cloud"]!["PhysicalAdapter"] = "";
+                    cli["Cloud"]!["Enabled"] = false;
+                }
+                current["Cli"] = cli;
+                RefreshIpMap();
+            }) { Owner = window });
             var footer = new StackLayout
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Items = { settings, new StackLayoutItem(null, true), close }
+                Orientation = Orientation.Horizontal, Spacing = 8,
+                Items = { Button("Device Settings…", ShowSettings), new StackLayoutItem(null, true), Button("Close", window.Close) }
             };
             window.Content = new StackLayout
             {
-                Padding = 8,
-                Spacing = 6,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Items = { new StackLayoutItem(terminalViews.Length == 1 ? terminalViews[0].Console : tabs, true), footer }
+                Padding = 8, Spacing = 6, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Items = { new StackLayoutItem(deviceTerminal, true), footer }
             };
             var updates = new UITimer { Interval = 0.5 };
-            updates.Elapsed += (_, _) => { foreach (var terminal in terminalViews) terminal.Console.UpdatePrompt(); };
-            window.Shown += (_, _) => { terminalViews[0].Console.FocusInput(); updates.Start(); };
+            updates.Elapsed += (_, _) => deviceTerminal.UpdatePrompt();
+            window.Shown += (_, _) => { deviceTerminal.FocusInput(); updates.Start(); };
             window.Closing += (_, _) =>
             {
-                updates.Stop();
-                foreach (var terminal in terminalViews) terminal.Console.StopScrolling();
+                if (!updates.IsDisposed) updates.Stop();
+                deviceTerminal.StopScrolling();
             };
             window.Closed += (_, _) =>
             {
-                consoleWindows.Remove(windowKey);
-                foreach (var terminal in terminalViews) consoleListeners.Remove(terminal);
-                updates.Dispose();
+                consoleWindows.Remove(id);
+                consoleListeners.Remove((id, deviceTerminal));
+                if (!updates.IsDisposed) updates.Dispose();
             };
-            consoleWindows.Add(windowKey, window);
+            consoleWindows.Add(id, window);
+            consoleListeners.Add((id, deviceTerminal));
             window.Show();
-            consoleListeners.AddRange(terminalViews);
         });
+    }
+
+    private void SaveHostConfiguration(string id)
+    {
+        var device = Devices.SingleOrDefault(item => (string?)item["Id"] == id);
+        if (device == null || lab == null) return;
+        var name = GtkNetworkDeviceConsole.ReadDeviceHardware(lab, id, "Name");
+        bool renamed = !JsonNode.DeepEquals(device["Name"], name);
+        if (renamed) device["Name"] = name;
+        SaveDeviceConfiguration(id);
+        if (renamed) RefreshTopology();
+    }
+
+    private void SaveDeviceConfiguration(string id)
+    {
+        var device = Devices.Single(item => (string?)item["Id"] == id);
+        device["Cli"] = JsonNode.Parse((string)RunLab("Configuration", id)!);
+        var ports = GtkNetworkDeviceConsole.ReadDeviceHardware(lab!, id, "Interfaces");
+        var serial = GtkNetworkDeviceConsole.ReadDeviceHardware(lab!, id, "SerialCards");
+        bool hardwareChanged = !JsonNode.DeepEquals(device["Interfaces"], ports) || !JsonNode.DeepEquals(device["SerialCards"], serial);
+        if (hardwareChanged)
+        {
+            device["Interfaces"] = ports;
+            device["SerialCards"] = serial;
+            RefreshTopology();
+        }
+        RefreshLinkLights();
+        RefreshIpMap();
     }
 
     private string ExecuteDesignerCommand(string id, string command)
@@ -239,86 +307,21 @@ internal sealed partial class NetworkTopologyDesigner
         if (before != after)
         {
             device["Cli"] = JsonNode.Parse(after);
+            RefreshLinkLights();
             RefreshIpMap();
         }
         return response;
     }
 
-    private sealed record HardwareSlot(int Slot, string[] Cards, string Installed);
-
     private void EditRouterHardware() => Edit(() =>
     {
         var routers = Devices.Where(device => (string?)device["ComponentModel"] is "Cisco2811" or "Cisco2911").ToArray();
-        if (routers.Length == 0)
-        {
-            toolStatus.Text = "Place a Cisco 2811 or Cisco 2911 to edit serial hardware.";
-            return;
-        }
-        using var dialog = new Dialog { Title = "Router Hardware", ClientSize = new Size(455, 180) };
-        var router = new DropDown { DataStore = routers.Select(item => (string?)item["Name"]).ToArray() };
-        var slot = new DropDown();
-        var card = new DropDown();
-        HardwareSlot[] slots = [];
-        string DeviceId() => (string)routers[router.SelectedIndex]["Id"]!;
-        void LoadCards()
-        {
-            if (slot.SelectedIndex < 0) return;
-            var selected = slots[slot.SelectedIndex];
-            card.DataStore = new[] { "Empty" }.Concat(selected.Cards).ToArray();
-            card.SelectedIndex = Array.IndexOf(selected.Cards, selected.Installed) + 1;
-        }
-        void LoadSlots()
-        {
-            if (router.SelectedIndex < 0) return;
-            slot.SelectedIndex = -1;
-            slots = JsonSerializer.Deserialize<HardwareSlot[]>((string)Call("SerialHardware", working.ToJsonString(), DeviceId())!)!;
-            slot.DataStore = slots.Select(item => item.Slot == 4 ? "NM slot 1" : $"WAN slot {item.Slot + 1}").ToArray();
-            if (slots.Length > 0) slot.SelectedIndex = 0;
-        }
-        router.SelectedIndexChanged += (_, _) => LoadSlots();
-        slot.SelectedIndexChanged += (_, _) => LoadCards();
-        int selectedIndex = Array.FindIndex(routers, device => (string?)device["Id"] == canvas.SelectedDeviceId);
-        router.SelectedIndex = Math.Max(0, selectedIndex);
-        var apply = Button("Apply", () =>
-        {
-            if (card.SelectedIndex < 0 || slot.SelectedIndex < 0) return;
-            var selected = slots[slot.SelectedIndex];
-            string selectedCard = card.SelectedIndex == 0 ? "" : selected.Cards[card.SelectedIndex - 1];
-            try
-            {
-                Replace("ConfigureSerialCard", working.ToJsonString(), DeviceId(), selected.Slot, selectedCard);
-                dialog.Close();
-            }
-            catch (Exception error)
-            {
-                MessageBox.Show(dialog, error.GetBaseException().Message, "Router Hardware");
-            }
-        });
-        var cancel = Button("Cancel", dialog.Close);
-        dialog.DefaultButton = apply;
-        dialog.AbortButton = cancel;
-        var layout = new DynamicLayout { Padding = 12, Spacing = new Size(8, 6) };
-        layout.AddRow(new Label { Text = "Router" }, router);
-        layout.AddRow(new Label { Text = "Slot" }, slot);
-        layout.AddRow(new Label { Text = "Card" }, card);
-        layout.AddRow(null, apply, cancel);
-        dialog.Content = layout;
-        dialog.ShowModal(this);
-    });
-
-    private void ShowRoutingAnalyzer() => Edit(() =>
-    {
-        EnsureLab();
-        bool ipv6 = family.SelectedIndex == 1;
-        string tables = string.Join(Environment.NewLine + Environment.NewLine, Devices.Select(device =>
-            ((string?)device["Name"], (string)RunLab("RoutingTable", (string)device["Id"]!, ipv6)!))
-            .Where(table => table.Item2.Length > 0).Select(table => table.Item1 + Environment.NewLine + table.Item2));
-        using var dialog = new Dialog { Title = ipv6 ? "Routing Analyzer — IPv6" : "Routing Analyzer — IPv4",
-            ClientSize = new Size(820, 520), Resizable = true };
-        var text = new TextArea { ReadOnly = true, Text = tables.Length == 0 ? "No routing tables are available." : tables };
-        text.Font = new Font(FontFamilies.Monospace, 10);
-        dialog.Content = text;
-        dialog.ShowModal(this);
+        var selected = routers.FirstOrDefault(device => (string?)device["Id"] == canvas.SelectedDeviceId) ?? routers.FirstOrDefault();
+        if (selected == null) throw new InvalidOperationException("Place a Cisco 2811 or Cisco 2911 to edit serial hardware.");
+        string id = (string)selected["Id"]!;
+        OpenConsoles(id);
+        if (consoleWindows.TryGetValue(id, out var window) && window is GtkNetworkDeviceConsole console)
+            console.ShowPhysical();
     });
 
     private void StartShape(string kind)
@@ -345,33 +348,52 @@ internal sealed partial class NetworkTopologyDesigner
 
     private void PlaceLabel(PointF point)
     {
-        if (!insertLabel) return;
-        using var dialog = new Dialog { Title = "Insert Text", ClientSize = new Size(390, 120) };
-        var input = new TextBox();
-        var add = Button("Insert", () =>
-        {
-            if (string.IsNullOrWhiteSpace(input.Text)) return;
-            working["CanvasLabels"] ??= new JsonArray();
-            working["CanvasLabels"]!.AsArray().Add(new JsonObject
-            {
-                ["Id"] = Guid.NewGuid().ToString("N"), ["Text"] = input.Text.Trim(),
-                ["X"] = point.X, ["Y"] = point.Y, ["FontSize"] = 16
-            });
-            RefreshTopology();
-            SetTool(null, false);
-            dialog.Close();
-        });
-        dialog.DefaultButton = add;
-        dialog.Content = new StackLayout { Padding = 12, Spacing = 8,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch, Items = { input, add } };
-        dialog.ShowModal(this);
+        if (insertLabel) ShowLabelEditor(point, null);
     }
 
-    private void EditGradingRules() => Edit(() =>
+    private void ShowLabelEditor(PointF point, JsonObject? existing) => ShowTool("Canvas text", () =>
+    {
+        var form = new Form { Title = existing == null ? "Insert Text" : "Edit Text", ClientSize = new Size(435, 220) };
+        var input = new TextArea { Text = (string?)existing?["Text"] ?? "" };
+        var size = new NumericStepper { MinValue = 8, MaxValue = 72, Value = (double?)existing?["FontSize"] ?? 16 };
+        var apply = Button(existing == null ? "Insert" : "Apply", () =>
+        {
+            if (string.IsNullOrWhiteSpace(input.Text)) return;
+            if (existing != null && !(working["CanvasLabels"] as JsonArray ?? new JsonArray()).Contains(existing))
+            {
+                form.Close();
+                return;
+            }
+            var label = existing ?? new JsonObject
+            {
+                ["Id"] = Guid.NewGuid().ToString("N"), ["X"] = point.X, ["Y"] = point.Y
+            };
+            label["Text"] = input.Text.Trim();
+            label["FontSize"] = size.Value;
+            if (existing == null)
+            {
+                working["CanvasLabels"] ??= new JsonArray();
+                working["CanvasLabels"]!.AsArray().Add(label);
+            }
+            RefreshTopology();
+            RecordLayout();
+            SetTool(null, false);
+            form.Close();
+        });
+        var layout = new DynamicLayout { Padding = 12, Spacing = new Size(8, 8) };
+        layout.Add(input, yscale: true);
+        layout.AddRow(new Label { Text = "Font size" }, size, null, apply, Button("Cancel", form.Close));
+        form.Content = layout;
+        form.Shown += (_, _) => input.Focus();
+        return form;
+    });
+
+    private void EditGradingRules() => Edit(() => ShowTool("PBQ Grading Rules", () =>
     {
         if (Devices.Length == 0) throw new InvalidOperationException("Add a device or import a topology first.");
         var rules = working["GradingRules"]?.DeepClone().AsArray() ?? new JsonArray();
-        using var dialog = new Dialog { Title = "PBQ Grading Rules", ClientSize = new Size(625, 430), Resizable = true };
+        var original = working;
+        var dialog = new Form { Title = "PBQ Grading Rules", ClientSize = new Size(625, 430), Resizable = true };
         var devices = Devices;
         var device = new DropDown { DataStore = devices.Select(d => (string?)d["Name"]).ToArray(), SelectedIndex = 0 };
         var port = new DropDown();
@@ -408,7 +430,11 @@ internal sealed partial class NetworkTopologyDesigner
             Refresh();
         });
         var remove = Button("Remove Rule", () => { if (list.SelectedIndex >= 0) { rules.RemoveAt(list.SelectedIndex); Refresh(); } });
-        var apply = Button("Apply", () => { working["GradingRules"] = rules; dialog.Close(); });
+        var apply = Button("Apply", () =>
+        {
+            if (ReferenceEquals(working, original)) working["GradingRules"] = rules;
+            dialog.Close();
+        });
         var cancel = Button("Cancel", dialog.Close);
         var layout = new DynamicLayout { Padding = 10, Spacing = new Size(6, 6) };
         layout.Add(list, yscale: true);
@@ -416,8 +442,8 @@ internal sealed partial class NetworkTopologyDesigner
         layout.AddRow(expected, points, add, remove);
         layout.AddRow(null, apply, cancel);
         dialog.Content = layout;
-        dialog.ShowModal(this);
-    });
+        return dialog;
+    }));
 }
 #endif
 

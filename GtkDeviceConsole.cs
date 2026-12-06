@@ -6,9 +6,11 @@ using Eto.Forms;
 
 namespace ExamCreator_Eto.Forms;
 
-internal sealed class GtkDeviceConsole : Panel
+internal sealed partial class GtkDeviceConsole : Panel
 {
     private readonly TextArea terminal = new() { Wrap = false };
+    private readonly Gtk.TextView? nativeTerminal;
+    private static Gtk.CssProvider? cursorStyle;
     private readonly List<string> history = new();
     private readonly Func<string> getPrompt;
     private readonly Func<string, string> execute;
@@ -20,6 +22,12 @@ internal sealed class GtkDeviceConsole : Panel
     private string historyDraft = "";
     private int historyIndex;
     private bool rendering;
+    private bool readingInput;
+    private int renderVersion;
+    private string? powerState;
+    internal bool CliReady => powerState == null || powerState == "On" && !awaitingReturn;
+    internal string DisplayText => terminal.Text;
+    internal event Action? DisplayChanged;
     private readonly UITimer scrollTimer = new() { Interval = .04 };
     private int scrollPasses;
     private bool scrollTimerDisposed;
@@ -32,21 +40,65 @@ internal sealed class GtkDeviceConsole : Panel
         this.commandHelp = commandHelp;
         this.complete = complete;
         StyleTerminal(terminal);
-        scrollTimer.Elapsed += (_, _) => ScrollToPrompt();
-        if (terminal.ControlObject is Gtk.Widget widget)
+        nativeTerminal = terminal.ControlObject as Gtk.TextView;
+        if (nativeTerminal != null)
         {
-            widget.Mapped += (_, _) => KeepCaretVisible();
-            widget.Unmapped += (_, _) => StopScrolling();
+            cursorStyle ??= CreateCursorStyle();
+            nativeTerminal.StyleContext.AddProvider(cursorStyle, 800);
+            nativeTerminal.WidgetEvent += OnNativeEvent;
         }
-        terminal.TextChanged += (_, _) => ReadInput();
-        terminal.KeyDown += (_, e) =>
+        scrollTimer.Elapsed += (_, _) => ScrollToPrompt();
+        bootTimer.Elapsed += (_, _) => RunConsoleAction(WriteNextBootLine);
+        terminal.Shown += (_, _) => KeepCaretVisible();
+        terminal.TextChanged += (_, _) => RunConsoleAction(() =>
         {
-            if ((e.KeyChar == '?' || (e.Key == Keys.Slash && e.Modifiers.HasFlag(Keys.Shift))) &&
-                !IsSecret && ShowHelp(Math.Clamp(terminal.CaretIndex - Prefix.Length, 0, input.Length)))
+            if (rendering) return;
+            readingInput = true;
+            try { ReadInput(); }
+            finally { readingInput = false; }
+        });
+        terminal.KeyDown += (_, e) => RunConsoleAction(() =>
+        {
+            if (e.Key == Keys.V && e.Modifiers == Keys.Control && terminalMenus)
+            {
+                e.Handled = true;
+                PreviewClipboard();
+            }
+            else if (e.Key == Keys.L && e.Modifiers == Keys.Control)
+            {
+                e.Handled = true;
+                ClearScreen(preserveInput: false);
+            }
+            else if (e.Key == Keys.Escape ||
+                     ((e.Key is Keys.D6 or Keys.Keypad6 || e.KeyChar == '^') && e.Modifiers == (Keys.Control | Keys.Shift)))
+            {
+                e.Handled = true;
+                CancelPaste();
+                if (IsSecret)
+                {
+                    input = "";
+                    Render();
+                }
+            }
+            else if (!CliReady)
+            {
+                bool clipboardShortcut = e.Modifiers == Keys.Control && e.Key is Keys.A or Keys.C;
+                e.Handled = !clipboardShortcut;
+                if (awaitingReturn && e.Key == Keys.Enter)
+                {
+                    AcknowledgeBoot();
+                }
+            }
+            else if (pendingPaste.Count != 0 && !(e.Key == Keys.C && e.Modifiers == Keys.Control))
             {
                 e.Handled = true;
             }
-            else if (e.Key == Keys.Tab && !IsSecret && terminal.CaretIndex == terminal.Text.Length)
+            else if ((e.KeyChar == '?' || (e.Key == Keys.Slash && e.Modifiers.HasFlag(Keys.Shift))) &&
+                !IsSecret && setup == InitialSetup.None && ShowHelp(Math.Clamp(terminal.CaretIndex - Prefix.Length, 0, input.Length)))
+            {
+                e.Handled = true;
+            }
+            else if (e.Key == Keys.Tab && !IsSecret && setup == InitialSetup.None && terminal.CaretIndex == terminal.Text.Length)
             {
                 e.Handled = true;
                 input = complete(input);
@@ -56,10 +108,10 @@ internal sealed class GtkDeviceConsole : Panel
                      prompt.Contains("(config", StringComparison.OrdinalIgnoreCase))
             {
                 e.Handled = true;
-                transcript += prompt + " " + input + "^Z" + Environment.NewLine;
+                AppendTranscript(prompt + " " + input + "^Z" + Environment.NewLine);
                 input = "";
                 string response = execute("end");
-                if (!string.IsNullOrWhiteSpace(response)) transcript += response.TrimEnd() + Environment.NewLine;
+                if (!string.IsNullOrWhiteSpace(response)) AppendTranscript(response.TrimEnd() + Environment.NewLine);
                 prompt = getPrompt();
                 Render();
             }
@@ -71,21 +123,40 @@ internal sealed class GtkDeviceConsole : Panel
             else if (e.Key is Keys.Up or Keys.Down)
             {
                 e.Handled = true;
-                if (!IsSecret) NavigateHistory(e.Key == Keys.Up ? -1 : 1);
+                if (!IsSecret && setup == InitialSetup.None) NavigateHistory(e.Key == Keys.Up ? -1 : 1);
             }
-            else if (e.Key == Keys.Home && e.Modifiers == Keys.None)
+            else if (e.Key == Keys.Home)
+            {
+                e.Handled = true;
+                int end = Math.Max(Prefix.Length, terminal.CaretIndex);
+                if (e.Modifiers.HasFlag(Keys.Shift))
+                    terminal.Selection = new Range<int>(Prefix.Length, end);
+                else
+                    terminal.CaretIndex = Prefix.Length;
+                KeepCaretVisible();
+            }
+            else if (e.Key == Keys.End && e.Modifiers == Keys.None)
+            {
+                e.Handled = true;
+                terminal.CaretIndex = terminal.Text.Length;
+            }
+            else if (e.Key == Keys.Left && terminal.CaretIndex <= Prefix.Length && string.IsNullOrEmpty(terminal.SelectedText))
             {
                 e.Handled = true;
                 terminal.CaretIndex = Prefix.Length;
-                KeepCaretVisible();
             }
-            else if (e.Key == Keys.C && e.Modifiers.HasFlag(Keys.Control) &&
-                     string.IsNullOrEmpty(terminal.SelectedText))
+            else if (e.Key == Keys.C && e.Modifiers == Keys.Control)
             {
                 e.Handled = true;
-                if (!IsSecret) transcript += prompt + " " + input + "^C" + Environment.NewLine;
-                input = "";
-                Render();
+                if (!string.IsNullOrEmpty(terminal.SelectedText))
+                    CopySelection();
+                else
+                {
+                    CancelPaste();
+                    if (!IsSecret) AppendTranscript(prompt + " " + input + "^C" + Environment.NewLine);
+                    input = "";
+                    Render();
+                }
             }
             else if (terminal.CaretIndex < Prefix.Length &&
                      ((e.KeyChar is { } character && !char.IsControl(character)) ||
@@ -98,20 +169,69 @@ internal sealed class GtkDeviceConsole : Panel
             {
                 e.Handled = true;
             }
-        };
+        });
         Content = terminal;
         UpdatePrompt();
     }
 
     private bool IsSecret => prompt.StartsWith("Password", StringComparison.OrdinalIgnoreCase);
-    private string Prefix => transcript + prompt + " ";
+    private string Prefix => transcript + (CliReady ? prompt + " " : "");
     private string VisibleInput => IsSecret ? new string('•', input.Length) : input;
+
+    private static Gtk.CssProvider CreateCursorStyle()
+    {
+        var css = new Gtk.CssProvider();
+        css.LoadFromData("textview { caret-color: #b2e8bd; }");
+        return css;
+    }
+
+    [GLib.ConnectBefore]
+    private void OnNativeEvent(object sender, Gtk.WidgetEventArgs e)
+    {
+        if (e.Event is not Gdk.EventKey key || key.Type != Gdk.EventType.KeyPress ||
+            !CliReady || pendingPaste.Count != 0 ||
+            (key.State & (Gdk.ModifierType.ControlMask | Gdk.ModifierType.Mod1Mask | Gdk.ModifierType.SuperMask)) != 0)
+            return;
+
+        // With Num Lock off, GTK sends keypad navigation keysyms for these keys.
+        char digit = key.Key switch
+        {
+            Gdk.Key.KP_0 or Gdk.Key.KP_Insert => '0',
+            Gdk.Key.KP_1 or Gdk.Key.KP_End => '1',
+            Gdk.Key.KP_2 or Gdk.Key.KP_Down => '2',
+            Gdk.Key.KP_3 or Gdk.Key.KP_Page_Down => '3',
+            Gdk.Key.KP_4 or Gdk.Key.KP_Left => '4',
+            Gdk.Key.KP_5 or Gdk.Key.KP_Begin => '5',
+            Gdk.Key.KP_6 or Gdk.Key.KP_Right => '6',
+            Gdk.Key.KP_7 or Gdk.Key.KP_Home => '7',
+            Gdk.Key.KP_8 or Gdk.Key.KP_Up => '8',
+            Gdk.Key.KP_9 or Gdk.Key.KP_Page_Up => '9',
+            _ => '\0'
+        };
+        if (digit == '\0') return;
+
+        e.RetVal = true;
+        RunConsoleAction(() =>
+        {
+            var selection = terminal.Selection;
+            int start = Math.Clamp(selection.Start - Prefix.Length, 0, input.Length);
+            int end = Math.Clamp(selection.End - Prefix.Length, start, input.Length);
+            if (selection.End < Prefix.Length) start = end = input.Length;
+            input = input[..start] + digit + input[end..];
+            Render(start + 1);
+        });
+    }
+
+    private void UpdateCursorVisibility()
+    {
+        if (nativeTerminal != null) nativeTerminal.CursorVisible = CliReady;
+    }
 
     private static void StyleTerminal(TextArea output)
     {
-        var font = new Font(FontFamilies.Monospace, 11);
-        var background = Color.FromArgb(20, 24, 27);
-        var foreground = Color.FromArgb(225, 239, 228);
+        var font = new Font(FontFamilies.Monospace, 14);
+        var background = Color.FromArgb(19, 25, 32);
+        var foreground = Color.FromArgb(178, 232, 189);
         output.Font = font;
         output.BackgroundColor = background;
         output.TextColor = foreground;
@@ -122,30 +242,35 @@ internal sealed class GtkDeviceConsole : Panel
     internal void FocusInput()
     {
         terminal.Focus();
+        UpdateCursorVisibility();
         terminal.CaretIndex = terminal.Text.Length;
     }
 
     internal void UpdatePrompt()
     {
-        string next = getPrompt();
+        string next = CurrentPrompt();
         if (prompt == next) return;
         if (IsSecret) input = "";
         prompt = next;
         Render();
     }
 
+    internal void RecordConfiguration(string message)
+    {
+        if (!string.IsNullOrWhiteSpace(message)) AppendSyslog(message);
+    }
+
     internal void AppendSyslog(string messages)
     {
         if (string.IsNullOrWhiteSpace(messages)) return;
         int caret = Math.Clamp(terminal.CaretIndex - Prefix.Length, 0, input.Length);
-        transcript += messages.TrimEnd() + Environment.NewLine;
+        AppendTranscript(messages.TrimEnd() + Environment.NewLine);
         Render();
         terminal.CaretIndex = Prefix.Length + caret;
     }
 
     private void ReadInput()
     {
-        if (rendering) return;
         string text = terminal.Text ?? "";
         string prefix = Prefix;
         if (!text.StartsWith(prefix, StringComparison.Ordinal))
@@ -158,7 +283,7 @@ internal sealed class GtkDeviceConsole : Panel
         if (!IsSecret)
         {
             int mark = Math.Clamp(terminal.CaretIndex - prefix.Length - 1, 0, input.Length);
-            if (edited == input.Insert(mark, "?") && ShowHelp(mark)) return;
+            if (setup == InitialSetup.None && edited == input.Insert(mark, "?") && ShowHelp(mark)) return;
             input = edited;
             if (text != prefix + input) Render();
             else KeepCaretVisible();
@@ -181,9 +306,8 @@ internal sealed class GtkDeviceConsole : Panel
         string query = input[..caret];
         string? response = commandHelp(query);
         if (response == null) return false;
-        transcript += prompt + " " + query + "?" + Environment.NewLine + response.TrimEnd() + Environment.NewLine;
-        Render();
-        terminal.CaretIndex = Prefix.Length + caret;
+        AppendTranscript(prompt + " " + query + "?" + Environment.NewLine + response.TrimEnd() + Environment.NewLine);
+        Render(caret);
         return true;
     }
 
@@ -195,20 +319,32 @@ internal sealed class GtkDeviceConsole : Panel
         Render();
     }
 
-    internal void Submit()
+    private bool Submit()
     {
+        if (setup != InitialSetup.None)
+        {
+            SubmitInitialSetup();
+            return false;
+        }
         string command = input;
         bool secret = IsSecret;
         string response;
+        bool executed = true;
         try { response = execute(command); }
-        catch (Exception error) { response = error.GetBaseException().Message; }
-        transcript += prompt + (secret ? "" : " " + command) + Environment.NewLine;
-        if (!string.IsNullOrWhiteSpace(response)) transcript += response.TrimEnd() + Environment.NewLine;
+        catch (Exception error)
+        {
+            response = error.GetBaseException().Message;
+            GtkExceptionPopup.Report(ParentWindow, "Console command failed", error);
+            executed = false;
+        }
+        AppendTranscript(prompt + (secret ? "" : " " + command) + Environment.NewLine);
+        if (!string.IsNullOrWhiteSpace(response)) AppendTranscript(response.TrimEnd() + Environment.NewLine);
         if (!secret && !string.IsNullOrWhiteSpace(command)) history.Add(command);
         historyIndex = history.Count;
         historyDraft = input = "";
         prompt = getPrompt();
         Render();
+        return executed && !IsSecret && !response.Contains("[confirm]", StringComparison.OrdinalIgnoreCase);
     }
 
     private void KeepCaretVisible()
@@ -231,51 +367,56 @@ internal sealed class GtkDeviceConsole : Panel
         {
             StopScrolling();
             scrollTimerDisposed = true;
+            if (nativeTerminal != null) nativeTerminal.WidgetEvent -= OnNativeEvent;
             scrollTimer.Dispose();
+            bootTimer.Dispose();
+            pasteTimer.Dispose();
         }
         base.Dispose(disposing);
     }
 
-    private Gtk.ScrolledWindow? GetMappedScroller()
-    {
-        if (scrollTimerDisposed || IsDisposed || terminal.IsDisposed || terminal.ControlObject is not Gtk.Widget widget ||
-            widget.Handle == IntPtr.Zero || !widget.IsMapped) return null;
-        for (Gtk.Widget? parent = widget; parent != null; parent = parent.Parent)
-            if (parent is Gtk.ScrolledWindow scroller && scroller.Handle != IntPtr.Zero && scroller.IsMapped)
-                return scroller;
-        return null;
-    }
-
     private void ScrollToPrompt()
     {
-        if (scrollPasses <= 0) return;
+        if (scrollPasses <= 0 || scrollTimerDisposed || IsDisposed || terminal.IsDisposed || !terminal.Visible)
+        {
+            StopScrolling();
+            return;
+        }
         try
         {
-            if (GetMappedScroller()?.Vadjustment is not { } vertical || vertical.Handle == IntPtr.Zero)
-            {
-                StopScrolling();
-                return;
-            }
-
-            vertical.Value = Math.Max(vertical.Lower, vertical.Upper - vertical.PageSize);
-            if (--scrollPasses == 0) scrollTimer.Stop();
+            terminal.ScrollToEnd();
+            if (--scrollPasses == 0) StopScrolling();
         }
         catch (Exception error)
         {
             StopScrolling();
-            Console.Error.WriteLine($"GTK console autoscroll failed: {error}");
+            GtkExceptionPopup.Report(ParentWindow, "Console scrolling failed", error);
         }
     }
 
-    private void Render()
+    private void Render(int? inputCaret = null)
     {
+        int version = ++renderVersion;
+        if (readingInput)
+        {
+            // GTK still owns iterators into the buffer while emitting TextChanged.
+            Application.Instance.AsyncInvoke(() =>
+            {
+                if (version == renderVersion && !IsDisposed && !terminal.IsDisposed)
+                    RunConsoleAction(() => Render(inputCaret));
+            });
+            return;
+        }
         rendering = true;
         try
         {
             terminal.Text = Prefix + VisibleInput;
-            terminal.CaretIndex = terminal.Text.Length;
+            terminal.CaretIndex = inputCaret is int caret
+                ? Prefix.Length + Math.Clamp(caret, 0, input.Length)
+                : terminal.Text.Length;
         }
         finally { rendering = false; }
+        DisplayChanged?.Invoke();
         KeepCaretVisible();
     }
 }

@@ -8,7 +8,14 @@
       "preLaunchTask": "Build Gamma GTK",
       "program": "${workspaceFolder}/bin/Gtk/Debug/net10.0/ExamCreator-Eto.Forms.dll",
       "cwd": "${workspaceFolder}",
-      "console": "integratedTerminal"
+      "console": "integratedTerminal",
+      "env": {
+        "DOTNET_DbgEnableMiniDump": "1",
+        "DOTNET_DbgMiniDumpType": "3",
+        "DOTNET_DbgMiniDumpName": "${env:HOME}/.local/share/CertExamStudio-Gamma/diagnostics/gamma-%p-%t.dmp",
+        "DOTNET_EnableCrashReport": "1",
+        "DOTNET_CreateDumpDiagnostics": "1"
+      }
     }
   ]
 }
