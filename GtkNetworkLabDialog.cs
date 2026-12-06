@@ -14,6 +14,7 @@ namespace ExamCreator_Eto.Forms;
 public sealed partial class MainForm
 {
     private Type? portableNetworkLab;
+    private readonly Dictionary<JsonObject, GtkNetworkLabDialog> openNetworkLabs = new(ReferenceEqualityComparer.Instance);
 
     private Control CreateNetworkCandidate(JsonObject question)
     {
@@ -21,13 +22,21 @@ public sealed partial class MainForm
         {
             try
             {
+                if (openNetworkLabs.TryGetValue(question, out var existing))
+                {
+                    if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+                    existing.BringToFront();
+                    return;
+                }
                 if (question["NetworkTopology"] is not JsonObject topology)
                     throw new InvalidDataException("This question has no saved topology.");
                 if (GetPortableNetworkLab() is not { } simulator) return;
-                using var dialog = new GtkNetworkLabDialog(
+                var window = new GtkNetworkLabDialog(
                     Activator.CreateInstance(simulator, topology.ToJsonString())!,
-                    ExamDocument.Value(question, "Name", "Network Lab"));
-                dialog.ShowModal(this);
+                    ExamDocument.Value(question, "Name", "Network Lab")) { Owner = this };
+                openNetworkLabs.Add(question, window);
+                window.Closed += (_, _) => openNetworkLabs.Remove(question);
+                window.Show();
             }
             catch (Exception error)
             {
@@ -75,7 +84,7 @@ public sealed partial class MainForm
     }
 }
 
-internal sealed class GtkNetworkLabDialog : Dialog
+internal sealed class GtkNetworkLabDialog : Form
 {
     private sealed record Device(string id, string name, string kind, string state, bool power, float x, float y);
     private sealed record Link(string id, string from, string to, string left, string right, bool up);
@@ -95,6 +104,7 @@ internal sealed class GtkNetworkLabDialog : Dialog
     internal GtkNetworkLabDialog(object lab, string name)
     {
         this.lab = lab;
+        diagram.SetArtworkProvider(lab.GetType().Assembly.GetType("CertExamStudio_V2._0.GammaTopologyAuthoring", true)!);
         diagram.DeviceActivated += id =>
         {
             if (snapshot == null) return;

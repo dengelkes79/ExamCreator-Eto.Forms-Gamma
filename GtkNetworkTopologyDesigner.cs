@@ -4,13 +4,16 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Text.Json;
 using Eto.Drawing;
 using Eto.Forms;
 
 namespace ExamCreator_Eto.Forms;
 
-internal sealed partial class NetworkTopologyDesigner : Dialog
+internal sealed partial class NetworkTopologyDesigner : Form
 {
+    private sealed record Component(string Kind, string Label, string Group, string Description, string Prefix);
+    private readonly Component[] catalog;
     private sealed record Endpoint(string DeviceId, string Port, string Caption);
 
     private readonly Type authoring;
@@ -35,6 +38,8 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
     internal NetworkTopologyDesigner(Type authoring, JsonObject? initial)
     {
         this.authoring = authoring;
+        catalog = JsonSerializer.Deserialize<Component[]>((string)Call("ComponentCatalog")!)!;
+        canvas.SetArtworkProvider(authoring);
         working = initial?.DeepClone().AsObject() ?? new JsonObject();
         working["Devices"] ??= new JsonArray();
         working["Links"] ??= new JsonArray();
@@ -80,7 +85,6 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
             Close();
         }));
         var cancel = Button("Cancel", Close);
-        AbortButton = cancel;
 
         canvas.PlaceDevice += point => Edit(() => PlaceSelectedComponent(point));
         canvas.ComponentDropped += (kind, point) => Edit(() =>
@@ -117,25 +121,30 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
                 MenuButton("File", ("Import Topology…", import.PerformClick), ("Save Topology", save.PerformClick), ("Close", Close)),
                 MenuButton("Edit", ("Select / Move", select.PerformClick), ("Draw Cable", wire.PerformClick), ("Insert Text", insert.PerformClick)),
                 MenuButton("View", ("Fit Canvas", canvas.Fit), ("Routing Analyzer", ShowRoutingAnalyzer), ("Open All Consoles", () => OpenConsoles(null))),
-                MenuButton("Options", ("Set Student Starter", starter.PerformClick), ("PBQ Grading Rules", EditGradingRules)),
+                MenuButton("Options", ("Set Student Starter", starter.PerformClick), ("PBQ Grading Rules", EditGradingRules), ("Router Hardware…", EditRouterHardware)),
                 null) }
         };
 
         var filter = new TextBox { PlaceholderText = "Search components…" };
         var components = new StackLayout { Spacing = 3, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        (string Label, string Kind)[] catalog =
-        [
-            ("Router", "Router"), ("Switch", "Switch"), ("Cisco ASA", "Firewall"), ("PC", "Workstation"),
-            ("IP Phone", "IPPhone"), ("Call Manager", "CallManager"), ("Server", "Server"),
-            ("Database", "Database"), ("Monitoring", "Monitoring"), ("Cloud", "Cloud"), ("Backup", "Backup"),
-            ("Wireless Access Point", "WirelessAP"), ("Layer 3 Switch", "Layer3Switch")
-        ];
-        var componentButtons = catalog.Select(item => PaletteButton(item.Label, item.Kind)).ToArray();
-        foreach (var button in componentButtons) components.Items.Add(button);
+        var groups = catalog.GroupBy(component => component.Group).Select(group =>
+        (
+            Header: new Label { Text = group.Key, Font = SystemFonts.Bold(9) },
+            Buttons: group.Select(component => PaletteButton(component.Label, component.Kind, component.Description)).ToArray()
+        )).ToArray();
+        foreach (var group in groups)
+        {
+            components.Items.Add(group.Header);
+            foreach (var button in group.Buttons) components.Items.Add(button);
+        }
         filter.TextChanged += (_, _) =>
         {
-            foreach (var button in componentButtons)
-                button.Visible = button.Text.Contains(filter.Text ?? "", StringComparison.OrdinalIgnoreCase);
+            foreach (var group in groups)
+            {
+                foreach (var button in group.Buttons)
+                    button.Visible = button.Text.Contains(filter.Text ?? "", StringComparison.OrdinalIgnoreCase);
+                group.Header.Visible = group.Buttons.Any(button => button.Visible);
+            }
         };
         var palette = new TableLayout
         {
@@ -256,10 +265,11 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
         return button;
     }
 
-    private Button PaletteButton(string label, string kind)
+    private Button PaletteButton(string label, string kind, string description)
     {
         var button = Button(label, () => SetTool(kind, false));
-        button.Image = TopologyDesignerCanvas.ComponentIcon(kind)?.WithSize(24, 24);
+        button.Image = canvas.ComponentIcon(kind)?.WithSize(24, 24);
+        button.ToolTip = description;
         button.BackgroundColor = Color.FromArgb(226, 238, 249);
         if (button.ControlObject is Gtk.Widget native)
         {
@@ -292,7 +302,7 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
         string deviceName = name.Text?.Trim() ?? "";
         if (deviceName.Length == 0)
         {
-            string prefix = component == "Workstation" ? "PC" : component;
+            string prefix = catalog.Single(item => item.Kind == component).Prefix;
             var names = Devices.Select(device => (string?)device["Name"]).ToHashSet(StringComparer.OrdinalIgnoreCase);
             int index = 1;
             while (names.Contains(prefix + index)) index++;
@@ -339,6 +349,8 @@ internal sealed partial class NetworkTopologyDesigner : Dialog
         working = JsonNode.Parse((string)Call(operation, args)!)!.AsObject();
         lab = null;
         canvas.LinkStates = null;
+        if (operation == "Import") CloseConsoles();
+        else if (consoleWindows.Count > 0) EnsureLab();
         working["Links"] ??= new JsonArray();
         RefreshTopology();
     }

@@ -1,7 +1,9 @@
 #if !ETO_WPF
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Text.Json.Nodes;
+using System.Text.Json;
 using Eto.Drawing;
 using Eto.Forms;
 
@@ -10,6 +12,7 @@ namespace ExamCreator_Eto.Forms;
 internal sealed partial class NetworkTopologyDesigner
 {
     private object? lab;
+    private readonly Dictionary<string, Form> consoleWindows = new(StringComparer.Ordinal);
     private readonly UITimer simulationTimer = new() { Interval = 0.25 };
     private readonly DropDown simulationMode = new() { DataStore = new[] { "Realtime", "Paused" }, SelectedIndex = 0 };
     private bool insertLabel;
@@ -44,7 +47,12 @@ internal sealed partial class NetworkTopologyDesigner
             }
         };
         Shown += (_, _) => simulationTimer.Start();
-        Closed += (_, _) => { simulationTimer.Stop(); simulationTimer.Dispose(); };
+        Closed += (_, _) =>
+        {
+            CloseConsoles();
+            simulationTimer.Stop();
+            simulationTimer.Dispose();
+        };
     }
 
     private void RefreshLinkLights()
@@ -55,48 +63,66 @@ internal sealed partial class NetworkTopologyDesigner
         canvas.Invalidate();
     }
 
+    private void CloseConsoles()
+    {
+        foreach (var window in consoleWindows.Values.ToArray())
+            window.Close();
+    }
+
     private void OpenConsoles(string? id)
     {
         Edit(() =>
         {
+            string windowKey = id ?? "";
+            if (consoleWindows.TryGetValue(windowKey, out var existing))
+            {
+                if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+                existing.BringToFront();
+                return;
+            }
             EnsureLab();
             var consoles = Devices.Where(device => id == null || (string?)device["Id"] == id).ToArray();
             if (consoles.Length == 0) return;
-            using var window = new Dialog
+            var window = new Form
             {
                 Title = id == null ? "Device Consoles" : (string?)consoles[0]["Name"] + " — Console",
-                ClientSize = new Size(790, 510), Resizable = true
+                ClientSize = new Size(790, 510), Resizable = true, Owner = this
             };
             var tabs = new TabControl();
             var terminalViews = consoles.Select(device =>
             {
                 string key = (string)device["Id"]!;
                 var terminal = new GtkDeviceConsole(() => (string)RunLab("Prompt", key)!,
-                    command => ExecuteDesignerCommand(device, command),
+                    command => ExecuteDesignerCommand(key, command),
                     prefix => (string?)RunLab("CommandHelp", key, prefix),
                     input => (string)RunLab("CompleteCommand", key, input)!);
                 tabs.Pages.Add(new TabPage { Text = (string?)device["Name"], Content = terminal });
                 return terminal;
             }).ToArray();
             var close = Button("Close", window.Close);
-            window.AbortButton = close;
             window.Content = new TableLayout
             {
                 Padding = 8, Spacing = new Size(0, 6),
                 Rows = { new TableRow(new TableCell(terminalViews.Length == 1 ? terminalViews[0] : tabs, true)) { ScaleHeight = true },
                     new TableRow(null, close) }
             };
-            using var updates = new UITimer { Interval = 0.5 };
+            var updates = new UITimer { Interval = 0.5 };
             updates.Elapsed += (_, _) => { foreach (var terminal in terminalViews) terminal.UpdatePrompt(); };
             window.Shown += (_, _) => { terminalViews[0].FocusInput(); updates.Start(); };
-            window.Closed += (_, _) => updates.Stop();
-            window.ShowModal(this);
+            window.Closed += (_, _) =>
+            {
+                consoleWindows.Remove(windowKey);
+                updates.Stop();
+                updates.Dispose();
+            };
+            consoleWindows.Add(windowKey, window);
+            window.Show();
         });
     }
 
-    private string ExecuteDesignerCommand(JsonObject device, string command)
+    private string ExecuteDesignerCommand(string id, string command)
     {
-        string id = (string)device["Id"]!;
+        var device = Devices.Single(item => (string?)item["Id"] == id);
         string before = (string)RunLab("Configuration", id)!;
         string response = (string)RunLab("Execute", id, command)!;
         string after = (string)RunLab("Configuration", id)!;
@@ -107,6 +133,68 @@ internal sealed partial class NetworkTopologyDesigner
         }
         return response;
     }
+
+    private sealed record HardwareSlot(int Slot, string[] Cards, string Installed);
+
+    private void EditRouterHardware() => Edit(() =>
+    {
+        var routers = Devices.Where(device => (string?)device["ComponentModel"] is "Cisco2811" or "Cisco2911").ToArray();
+        if (routers.Length == 0)
+        {
+            toolStatus.Text = "Place a Cisco 2811 or Cisco 2911 to edit serial hardware.";
+            return;
+        }
+        using var dialog = new Dialog { Title = "Router Hardware", ClientSize = new Size(455, 180) };
+        var router = new DropDown { DataStore = routers.Select(item => (string?)item["Name"]).ToArray() };
+        var slot = new DropDown();
+        var card = new DropDown();
+        HardwareSlot[] slots = [];
+        string DeviceId() => (string)routers[router.SelectedIndex]["Id"]!;
+        void LoadCards()
+        {
+            if (slot.SelectedIndex < 0) return;
+            var selected = slots[slot.SelectedIndex];
+            card.DataStore = new[] { "Empty" }.Concat(selected.Cards).ToArray();
+            card.SelectedIndex = Array.IndexOf(selected.Cards, selected.Installed) + 1;
+        }
+        void LoadSlots()
+        {
+            if (router.SelectedIndex < 0) return;
+            slot.SelectedIndex = -1;
+            slots = JsonSerializer.Deserialize<HardwareSlot[]>((string)Call("SerialHardware", working.ToJsonString(), DeviceId())!)!;
+            slot.DataStore = slots.Select(item => item.Slot == 4 ? "NM slot 1" : $"WAN slot {item.Slot + 1}").ToArray();
+            if (slots.Length > 0) slot.SelectedIndex = 0;
+        }
+        router.SelectedIndexChanged += (_, _) => LoadSlots();
+        slot.SelectedIndexChanged += (_, _) => LoadCards();
+        int selectedIndex = Array.FindIndex(routers, device => (string?)device["Id"] == canvas.SelectedDeviceId);
+        router.SelectedIndex = Math.Max(0, selectedIndex);
+        var apply = Button("Apply", () =>
+        {
+            if (card.SelectedIndex < 0 || slot.SelectedIndex < 0) return;
+            var selected = slots[slot.SelectedIndex];
+            string selectedCard = card.SelectedIndex == 0 ? "" : selected.Cards[card.SelectedIndex - 1];
+            try
+            {
+                Replace("ConfigureSerialCard", working.ToJsonString(), DeviceId(), selected.Slot, selectedCard);
+                dialog.Close();
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(dialog, error.GetBaseException().Message, "Router Hardware");
+            }
+        });
+        var cancel = Button("Cancel", dialog.Close);
+        dialog.DefaultButton = apply;
+        dialog.AbortButton = cancel;
+        var layout = new DynamicLayout { Padding = 12, Spacing = new Size(8, 6) };
+        layout.AddRow(new Label { Text = "Router" }, router);
+        layout.AddRow(new Label { Text = "Slot" }, slot);
+        layout.AddRow(new Label { Text = "Card" }, card);
+        layout.AddRow(null, apply, cancel);
+        dialog.Content = layout;
+        dialog.ShowModal(this);
+    });
 
     private void ShowRoutingAnalyzer() => Edit(() =>
     {

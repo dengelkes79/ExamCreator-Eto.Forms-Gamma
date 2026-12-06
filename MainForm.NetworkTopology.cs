@@ -10,6 +10,10 @@ namespace ExamCreator_Eto.Forms;
 
 public sealed partial class MainForm
 {
+#if !ETO_WPF
+    private readonly System.Collections.Generic.Dictionary<JsonObject, NetworkTopologyDesigner> topologyDesigners =
+        new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+#endif
     private void OpenNetworkTopologyDesigner(JsonObject question)
     {
         if (exam is not { } current) return;
@@ -18,10 +22,9 @@ public sealed partial class MainForm
             void SaveTopology(JsonObject topology)
             {
                 if (JsonNode.DeepEquals(question["NetworkTopology"], topology)) return;
-#if ETO_WPF
                 if (openNetworkLabs.TryGetValue(question, out var lab)) lab.Close();
-#endif
                 current.SetQuestionProperty(question, "NetworkTopology", topology);
+                if (!ReferenceEquals(exam, current)) return;
                 InvalidateQuestionPreview();
                 RefreshExamTitle();
                 status.Text = "Network topology updated. Save the exam to keep it.";
@@ -30,11 +33,22 @@ public sealed partial class MainForm
 #if ETO_WPF
             ShowWindowsTopologyDesigner(question, SaveTopology);
 #else
+            if (topologyDesigners.TryGetValue(question, out var existing))
+            {
+                if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+                existing.BringToFront();
+                return;
+            }
             var authoring = GetNetworkAuthoring();
             if (authoring == null) return;
-            using var editor = new NetworkTopologyDesigner(authoring, question["NetworkTopology"] as JsonObject);
-            editor.ShowModal(this);
-            if (editor.Result is { } topology) SaveTopology(topology);
+            var editor = new NetworkTopologyDesigner(authoring, question["NetworkTopology"] as JsonObject) { Owner = this };
+            topologyDesigners.Add(question, editor);
+            editor.Closed += (_, _) =>
+            {
+                topologyDesigners.Remove(question);
+                if (editor.Result is { } topology) SaveTopology(topology);
+            };
+            editor.Show();
 #endif
         }
         catch (Exception error)

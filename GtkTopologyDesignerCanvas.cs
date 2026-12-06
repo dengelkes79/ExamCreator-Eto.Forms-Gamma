@@ -40,19 +40,45 @@ internal sealed class TopologyDesignerCanvas : Drawable
     internal string? SelectedDeviceId => (string?)selected?["Id"];
     internal bool PlacementMode { get; set; }
 
-    private static readonly System.Collections.Generic.Dictionary<string, Bitmap> Icons =
-        new[] { "Router", "Switch", "Workstation", "Firewall", "Server", "Database", "Monitoring", "Cloud", "Backup", "WirelessAP", "Layer3Switch" }.ToDictionary(kind => kind, kind =>
-        {
-            using var stream = typeof(TopologyDesignerCanvas).Assembly.GetManifestResourceStream($"Topology.{kind}.png")!;
-            return new Bitmap(stream);
-        });
+    private readonly System.Collections.Generic.Dictionary<string, Bitmap> icons = new(StringComparer.Ordinal);
+    private Func<string, byte[]?>? getArtwork;
 
-    internal static Bitmap? ComponentIcon(string? kind)
+    internal void SetArtworkProvider(Type authoring)
     {
-        if (kind is "IPPhone" or "CallManager") kind = "Workstation";
-        return kind != null && Icons.TryGetValue(kind, out var image) ? image : null;
+        var method = authoring.GetMethod("ComponentArtwork")!;
+        getArtwork = kind => (byte[]?)method.Invoke(null, new object[] { kind });
     }
 
+    internal Bitmap? ComponentIcon(string? kind)
+    {
+        if (kind == null) return null;
+        if (icons.TryGetValue(kind, out var cached)) return cached;
+        Bitmap image;
+        if (getArtwork?.Invoke(kind) is { } bytes)
+        {
+            using var stream = new System.IO.MemoryStream(bytes);
+            image = new Bitmap(stream);
+        }
+        else
+        {
+            // Alpha uses this equipment outline when a component has no bitmap.
+            image = new Bitmap(48, 48, PixelFormat.Format32bppRgba);
+            using var graphics = new Graphics(image);
+            using var outline = new Pen(Color.FromArgb(56, 79, 110), 2);
+            graphics.FillRectangle(Color.FromArgb(213, 232, 250), 11, 5, 26, 38);
+            graphics.DrawRectangle(outline, 11, 5, 26, 38);
+            foreach (int y in new[] { 14, 25, 36 }) graphics.DrawLine(outline, 15, y, 33, y);
+        }
+        icons[kind] = image;
+        return image;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            foreach (var icon in icons.Values) icon.Dispose();
+        base.Dispose(disposing);
+    }
     internal TopologyDesignerCanvas()
     {
         BackgroundColor = Color.FromArgb(245, 247, 249);
@@ -243,7 +269,14 @@ internal sealed class TopologyDesignerCanvas : Drawable
         foreach (var device in devices)
         {
             var point = positions[(string)device["Id"]!];
-            var kind = (string?)device["Kind"];
+            var kind = ((string?)device["Kind"], (string?)device["ComponentModel"]) switch
+            {
+                ("Layer3Switch", "CiscoNexus") => "NexusSwitch",
+                ("Layer3Switch", "Cisco3650") => "Catalyst3650",
+                ("Switch", "Cisco2960") => "Catalyst2960",
+                ("Router", "Cisco2811" or "Cisco2911") => (string?)device["ComponentModel"],
+                var pair => pair.Item1
+            };
             float x = point.X, y = point.Y;
             if (ReferenceEquals(device, selected)) g.FillRectangle(selectedColor, x - 27, y - 22, 54, 44);
             if (ComponentIcon(kind) is { } image)
