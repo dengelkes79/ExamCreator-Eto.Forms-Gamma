@@ -201,6 +201,29 @@ internal sealed partial class NetworkTopologyDesigner
         }
     }
 
+    private static void DeferDeviceWindowClose(Form window)
+    {
+        if (window.ControlObject is not Gtk.Window native) return;
+        bool pending = false;
+
+        [GLib.ConnectBefore]
+        void OnDelete(object sender, Gtk.DeleteEventArgs e)
+        {
+            // Let GTK finish the delete signal before Eto closes the native window.
+            e.RetVal = true;
+            if (pending) return;
+            pending = true;
+            Application.Instance.AsyncInvoke(() =>
+            {
+                pending = false;
+                if (!window.IsDisposed && window.Visible) window.Close();
+            });
+        }
+
+        native.DeleteEvent += OnDelete;
+        window.Closed += (_, _) => native.DeleteEvent -= OnDelete;
+    }
+
     private void CloseConsoles()
     {
         foreach (var window in consoleWindows.Values.ToArray())
@@ -267,6 +290,7 @@ internal sealed partial class NetworkTopologyDesigner
                 var host = new GtkDeviceSettings(id, RunLab, () => SaveHostConfiguration(id), () => lab, SaveDeviceConfiguration) { Owner = this };
                 host.Closed += (_, _) => consoleWindows.Remove(id);
                 consoleWindows.Add(id, host);
+                DeferDeviceWindowClose(host);
                 host.Show();
                 return;
             }
@@ -299,6 +323,7 @@ internal sealed partial class NetworkTopologyDesigner
                 };
                 consoleWindows.Add(id, router);
                 consoleListeners.Add((id, terminal));
+                DeferDeviceWindowClose(router);
                 router.Show();
                 return;
             }
