@@ -38,6 +38,8 @@ internal sealed class TopologyDesignerCanvas : Drawable
     internal event Action<string, PointF>? DeviceContextRequested;
     internal event Action<PointF>? CanvasClicked;
     internal bool CableMode { get; set; }
+    private string? cablePreviewSource;
+    private PointF? cablePreviewPointer;
     internal bool DeleteMode { get; set; }
     internal bool LabelMode { get; set; }
     internal event Action<JsonObject>? DeleteItem;
@@ -147,7 +149,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
         MouseDown += (_, e) =>
         {
             if (!ReadOnly && e.Buttons is MouseButtons.Primary or MouseButtons.Alternate) Focus();
-            if (e.Buttons == MouseButtons.Alternate && DeviceContextRequested != null && HitDevice(e.Location) is { } target)
+            if (!CableMode && e.Buttons == MouseButtons.Alternate && DeviceContextRequested != null && HitDevice(e.Location) is { } target)
             {
                 string id = (string)target["Id"]!;
                 SelectDevice(id);
@@ -207,6 +209,11 @@ internal sealed class TopologyDesignerCanvas : Drawable
         };
         MouseMove += (_, e) =>
         {
+            if (cablePreviewSource != null)
+            {
+                cablePreviewPointer = e.Location;
+                Invalidate();
+            }
             if (shapeStart.HasValue && e.Buttons.HasFlag(MouseButtons.Primary))
             {
                 shapeEnd = ToWorld(e.Location);
@@ -243,6 +250,13 @@ internal sealed class TopologyDesignerCanvas : Drawable
             if (activate && SelectedDeviceId is { } id) DeviceActivated?.Invoke(id);
         };
         SizeChanged += (_, _) => Invalidate();
+    }
+
+    internal void SetCablePreviewSource(string? id)
+    {
+        cablePreviewSource = id;
+        cablePreviewPointer = null;
+        Invalidate();
     }
 
     internal static void SetLocation(JsonObject device, PointF point)
@@ -362,6 +376,11 @@ internal sealed class TopologyDesignerCanvas : Drawable
         if (ShapeTool is { } drawing && shapeStart is { } start)
             DrawShape(g, drawing, ToScreen(start), ToScreen(shapeEnd));
         var positions = devices.ToDictionary(device => (string)device["Id"]!, device => ToScreen(DevicePosition(device)));
+        if (cablePreviewSource is { } source && cablePreviewPointer is { } pointer && positions.TryGetValue(source, out var origin))
+        {
+            using var preview = new Pen(accent, 1.5f) { DashStyle = DashStyles.Dash };
+            g.DrawLine(preview, origin, pointer);
+        }
         foreach (var link in links)
         {
             if (!positions.TryGetValue((string)link["FromId"]!, out var from) ||

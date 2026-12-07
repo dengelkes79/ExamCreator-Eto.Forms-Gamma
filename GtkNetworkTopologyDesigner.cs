@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 #if !ETO_WPF
 using System;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
@@ -31,8 +32,13 @@ internal sealed partial class NetworkTopologyDesigner : Form
     private Endpoint[] endpoints = [];
     private string? component;
     private bool chooseCable;
-    private string? cableStart;
+    private Endpoint? cableStart;
+    private (Form Window, Label Label, DropDown Choices)? cablePicker;
+    private Endpoint[] cablePickerPorts = [];
+    private readonly ObservableCollection<string> cablePortNames = new();
+    private const string CablePickerKey = "Select cable interface";
     private StackLayout? cableInspector;
+    private readonly Button cableToolButton;
     internal event Action<JsonObject>? TopologySaved;
 
     internal NetworkTopologyDesigner(Type authoring, JsonObject? initial)
@@ -58,10 +64,11 @@ internal sealed partial class NetworkTopologyDesigner : Form
                 MessageBoxButtons.YesNo) != DialogResult.Yes) return;
             Edit(() => ImportTopology(picker.FileName, preload.Checked == true));
         }
-        void SelectTool() => SetTool(null, false);
+        void SelectTool() { if (!chooseCable) SetTool(null, false); }
         void CableTool() => SetTool(null, !chooseCable);
         void InsertText()
         {
+            if (chooseCable) return;
             SetTool(null, false);
             canvas.LabelMode = insertLabel = true;
             toolStatus.Text = "Click empty canvas space to place a text label.";
@@ -93,11 +100,18 @@ internal sealed partial class NetworkTopologyDesigner : Form
         canvas.PlaceDevice += point => Edit(() => PlaceSelectedComponent(point));
         canvas.ComponentDropped += (kind, point) => Edit(() =>
         {
+            if (chooseCable) return;
             SetTool(kind, false);
             PlaceSelectedComponent(point);
             SetTool(null, false);
         });
-        canvas.DeviceClicked += PickCableDevice;
+        canvas.DeviceClicked += id =>
+        {
+            // Let GTK finish handling the canvas click before opening the modeless picker.
+            RunCableAction("Could not queue the interface picker", () =>
+                Application.Instance.AsyncInvoke(() =>
+                    RunCableAction("Could not open the interface picker", () => PickCableDevice(id))));
+        };
         canvas.DeviceActivated += id => { if (!insertLabel) OpenConsoles(id); };
         ConfigureDeviceContextMenu();
         canvas.CanvasClicked += PlaceLabel;
@@ -187,6 +201,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
         var palette = new StackLayout { Spacing = 4, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         var paletteDock = new Panel { Width = 250 };
         var detachPalette = Button("Undock", () => TogglePane(paletteDock, palette, "Components", new Size(300, 620)));
+        cableToolButton = ToolButton("↝", "Enter Cable mode", CableTool);
         var componentTools = new TableLayout
         {
             Spacing = new Size(2, 2),
@@ -194,7 +209,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
             {
                 new TableRow(ToolButton("⠿", "Float categories", detachPalette.PerformClick),
                     Category("◉", "Routers"), Category("⇄", "Switches"), Category("▣", "Endpoints"),
-                    Category("⬡", "Security"), Category("☷", "Everything"), ToolButton("↝", "Connect / stop connecting", CableTool)),
+                    Category("⬡", "Security"), Category("☷", "Everything"), cableToolButton),
                 new TableRow(ToolButton("✕", "Delete objects", ToggleDeleteTool), null)
             }
         };
@@ -301,6 +316,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
             .gamma-topology-pane treeview header button { background: #cfdaef; color: #17202c; }
             button.gamma-topology-component { background: #edf6fc; color: #162232; border: 1px solid #9cadc2; border-radius: 4px; padding: 0 6px; }
             button.gamma-topology-component:hover { background: #bcd6f4; }
+            button.gamma-cable-active { color: #b42325; }
             """);
         Gtk.StyleContext.AddProviderForScreen(Gdk.Screen.Default, css, 800);
     }
@@ -359,7 +375,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
 
     private Button PaletteButton(string label, string kind, string description)
     {
-        var button = Button(label, () => SetTool(kind, false));
+        var button = Button(label, () => { if (!chooseCable) SetTool(kind, false); });
         button.Image = canvas.ComponentIcon(kind)?.WithSize(33, 33);
         button.ToolTip = description;
         button.BackgroundColor = Color.FromArgb(226, 238, 249);
@@ -383,13 +399,21 @@ internal sealed partial class NetworkTopologyDesigner : Form
         component = kind;
         canvas.PlacementMode = kind != null;
         chooseCable = cable;
+        cableToolButton.Text = cable ? "✕" : "↝";
+        cableToolButton.ToolTip = cable ? "Exit Cable mode" : "Enter Cable mode";
+        if (cableToolButton.ControlObject is Gtk.Widget cableWidget)
+        {
+            if (cable) cableWidget.StyleContext.AddClass("gamma-cable-active");
+            else cableWidget.StyleContext.RemoveClass("gamma-cable-active");
+        }
         canvas.ShapeTool = null;
         if (cableInspector != null) cableInspector.Visible = cable;
         canvas.CableMode = cable;
         canvas.LabelMode = insertLabel = false;
-        cableStart = null;
+        SetCableStart(null);
+        if (cablePicker is { } picker && picker.Window.Visible) picker.Window.Visible = false;
         toolStatus.Text = kind != null ? $"Click the canvas to place a {kind.ToLowerInvariant()}." :
-            cable ? "Click the first device, then the second device." : "Select and drag a device to move it.";
+            cable ? "Click the first device to select its interface." : "Select and drag a device to move it.";
     }
 
     private void PlaceSelectedComponent(PointF point)
@@ -415,52 +439,104 @@ internal sealed partial class NetworkTopologyDesigner : Form
 
     private void PickCableDevice(string id)
     {
-        if (!chooseCable) return;
-        if (cableStart == null)
+        if (!chooseCable || designerClosing || IsDisposed || cableStart?.DeviceId == id) return;
+        if (cablePicker is { } existing && existing.Window.Visible)
         {
-            cableStart = id;
-            toolStatus.Text = "Click the second device.";
+            existing.Window.BringToFront();
             return;
         }
-        if (id == cableStart) return;
-        string firstDevice = cableStart;
-        cableStart = null;
-        // Open the picker after GTK finishes dispatching the canvas mouse event.
-        Application.Instance.AsyncInvoke(() => Edit(() => PickCablePorts(firstDevice, id)));
+
+        cablePickerPorts = endpoints.Where(endpoint => endpoint.DeviceId == id).ToArray();
+        if (cablePickerPorts.Length == 0)
+        {
+            toolStatus.Text = "This device has no available interface. Click another device.";
+            return;
+        }
+
+        string deviceName = DisplayDevice(Devices.Single(device => (string?)device["Id"] == id));
+        var picker = cablePicker ??= CreateCablePicker();
+        picker.Window.Title = $"Select interface — {deviceName}";
+        picker.Label.Text = $"Available interface on {deviceName}";
+        // Update the existing GTK combo box model instead of replacing it for each device.
+        picker.Choices.SelectedIndex = -1;
+        while (cablePortNames.Count > cablePickerPorts.Length)
+            cablePortNames.RemoveAt(cablePortNames.Count - 1);
+        for (int i = 0; i < cablePickerPorts.Length; i++)
+        {
+            string port = cablePickerPorts[i].Port;
+            if (i == cablePortNames.Count) cablePortNames.Add(port);
+            else if (cablePortNames[i] != port) cablePortNames[i] = port;
+        }
+        picker.Choices.SelectedIndex = 0;
+        ShowTool(CablePickerKey, () => picker.Window);
     }
 
-    private void PickCablePorts(string firstDevice, string secondDevice)
+    private (Form Window, Label Label, DropDown Choices) CreateCablePicker()
     {
-        if (!chooseCable || IsDisposed) return;
-        var leftPorts = endpoints.Where(endpoint => endpoint.DeviceId == firstDevice).ToArray();
-        var rightPorts = endpoints.Where(endpoint => endpoint.DeviceId == secondDevice).ToArray();
-        if (leftPorts.Length == 0 || rightPorts.Length == 0)
+        var dialog = new Form { ClientSize = new Size(360, 128), Resizable = false };
+        var label = new Label();
+        var choices = new DropDown { DataStore = cablePortNames };
+        void Cancel()
         {
-            toolStatus.Text = "Both devices must have an available interface. Click the first device.";
-            return;
+            dialog.Visible = false;
+            SetCableStart(null);
+            if (chooseCable) toolStatus.Text = "Click the first device to select its interface.";
         }
 
-        ShowTool("Connect Interfaces", () =>
+        var apply = Button("Select interface", () => RunCableAction("Could not select the cable interface", () =>
         {
-            var dialog = new Form { Title = "Connect Interfaces", ClientSize = new Size(430, 145), Resizable = false };
-            var left = new DropDown { DataStore = leftPorts.Select(port => port.Caption).ToArray(), SelectedIndex = 0 };
-            var right = new DropDown { DataStore = rightPorts.Select(port => port.Caption).ToArray(), SelectedIndex = 0 };
-            var apply = Button("Connect", () => Edit(() =>
+            if (!chooseCable || choices.SelectedIndex < 0 || choices.SelectedIndex >= cablePickerPorts.Length) return;
+            var chosen = cablePickerPorts[choices.SelectedIndex];
+            if (!endpoints.Contains(chosen) || cableStart is { } previous && !endpoints.Contains(previous))
+                throw new InvalidOperationException("A selected interface is no longer available. Choose the first device again.");
+
+            dialog.Visible = false;
+            if (cableStart is { } first) ConnectEndpoints(first, chosen);
+            else
             {
-                var a = leftPorts[left.SelectedIndex];
-                var b = rightPorts[right.SelectedIndex];
-                if (endpoints.Any(port => port.DeviceId == a.DeviceId && port.Port == a.Port) &&
-                    endpoints.Any(port => port.DeviceId == b.DeviceId && port.Port == b.Port))
-                    ConnectEndpoints(a, b);
-                dialog.Close();
-            }));
-            var layout = new DynamicLayout { Padding = 12, Spacing = new Size(8, 8) };
-            layout.AddRow(new Label { Text = "From" }, left);
-            layout.AddRow(new Label { Text = "To" }, right);
-            layout.AddRow(null, apply, Button("Cancel", dialog.Close));
-            dialog.Content = layout;
-            return dialog;
-        });
+                SetCableStart(chosen);
+                toolStatus.Text = $"Selected {chosen.Caption}. Click the second device.";
+            }
+        }));
+        dialog.Closing += (_, e) =>
+        {
+            if (designerClosing) return;
+            e.Cancel = true;
+            Application.Instance.AsyncInvoke(() =>
+            {
+                if (!designerClosing && !dialog.IsDisposed && dialog.Visible)
+                    RunCableAction("Could not dismiss the interface picker", Cancel);
+            });
+        };
+        var layout = new StackLayout { Padding = 12, Spacing = 8, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        layout.Items.Add(label);
+        layout.Items.Add(choices);
+        var actions = new StackLayout { Orientation = Orientation.Horizontal, Spacing = 8 };
+        actions.Items.Add(apply);
+        actions.Items.Add(Button("Cancel", () => RunCableAction("Could not dismiss the interface picker", Cancel)));
+        layout.Items.Add(actions);
+        dialog.Content = layout;
+        return (dialog, label, choices);
+    }
+
+    private void RunCableAction(string title, Action action)
+    {
+        if (designerClosing || IsDisposed) return;
+        try { action(); }
+        catch (Exception error)
+        {
+            GtkExceptionPopup.Report(this, title, error);
+            SetCableStart(null);
+            if (cablePicker is { } picker && !picker.Window.IsDisposed && picker.Window.Visible)
+                picker.Window.Visible = false;
+            toolStatus.Text = "Cable selection failed. Click the first device to try again.";
+        }
+    }
+
+    private void SetCableStart(Endpoint? endpoint)
+    {
+        cableStart = endpoint;
+        canvas.SetCablePreviewSource(endpoint?.DeviceId);
     }
 
     private void ConnectSelectedInterfaces()
@@ -473,7 +549,8 @@ internal sealed partial class NetworkTopologyDesigner : Form
     {
         var topology = JsonNode.Parse((string)Call("AddCable", working.ToJsonString(), left.DeviceId, left.Port, right.DeviceId, right.Port)!)!.AsObject();
         ApplyTopologyAddition(topology, "Links", topology["Links"]!.AsArray().Last()!.AsObject());
-        SetTool(null, false);
+        SetCableStart(null);
+        if (chooseCable) toolStatus.Text = "Click the first device to select its interface.";
     }
 
     private object? Call(string operation, params object[] args) => authoring.GetMethod(operation)!.Invoke(null, args);
