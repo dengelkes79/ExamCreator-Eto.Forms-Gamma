@@ -110,6 +110,7 @@ internal sealed partial class NetworkTopologyDesigner
 
     private void ToggleDeleteTool()
     {
+        if (chooseCable) return;
         bool enable = !deleteMode;
         SetTool(null, false);
         canvas.DeleteMode = deleteMode = enable;

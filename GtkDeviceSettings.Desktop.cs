@@ -149,9 +149,16 @@ internal sealed partial class GtkDeviceSettings
             launchers.Add(Button("Traffic Generator", () => ShowTool("Traffic Generator", TrafficPage)));
         foreach (var button in launchers) shortcuts.Items.Add(button);
         var navigation = new Scrollable { Width = 165, Content = shortcuts, ExpandContentWidth = true, Border = BorderType.None };
-        var workspace = new DynamicLayout { Padding = 8, Spacing = new Size(5, 8) };
-        workspace.AddRow(toolTitle, null, closeTool);
-        workspace.Add(toolHost, yscale: true);
+        var toolbar = new StackLayout
+        {
+            Orientation = Orientation.Horizontal, Spacing = 5, VerticalContentAlignment = VerticalAlignment.Center,
+            Items = { new StackLayoutItem(toolTitle, true), closeTool }
+        };
+        var workspace = new StackLayout
+        {
+            Padding = 8, Spacing = 8, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Items = { toolbar, new StackLayoutItem(toolHost, true) }
+        };
         var layout = new StackLayout { Orientation = Orientation.Horizontal, VerticalContentAlignment = VerticalAlignment.Stretch,
             Items = { navigation, new StackLayoutItem(workspace, true) } };
         var desktop = new TabPage { Text = "Desktop", Content = layout };
@@ -170,30 +177,81 @@ internal sealed partial class GtkDeviceSettings
         var shellType = HostType(device, "TopologyHostShell");
         var shell = Activator.CreateInstance(shellType, HostMembers, null, [topology, device, bash], null)!;
         var output = HostOutput();
-        var input = new TextBox();
         var stop = new Button { Text = "Stop", Enabled = false };
         var history = new List<string>();
         int historyIndex = 0;
         CancellationTokenSource? command = null;
         bool closed = false;
+        string draft = "";
         string Prompt() => (string?)Member(shell, "Prompt") ?? "";
-        output.Text = Prompt() + Environment.NewLine;
-        var runButton = new Button { Text = "Run" };
+        string prefix = Prompt();
+        output.Text = prefix;
+        output.ReadOnly = false;
+        var terminalView = output.ControlObject as Gtk.TextView;
+        [GLib.ConnectBefore]
+        void OnKeypad(object sender, Gtk.WidgetEventArgs e)
+        {
+            if (command != null || closed) return;
+            char digit = GtkDeviceConsole.KeypadDigit(e);
+            if (digit == '\0') return;
+
+            e.RetVal = true;
+            var selection = output.Selection;
+            int start = Math.Clamp(selection.Start - prefix.Length, 0, draft.Length);
+            int end = Math.Clamp(selection.End - prefix.Length, start, draft.Length);
+            if (selection.End < prefix.Length) start = end = draft.Length;
+            draft = draft[..start] + digit + draft[end..];
+            RenderDraft();
+            output.CaretIndex = prefix.Length + start + 1;
+        }
+
+        if (terminalView != null)
+        {
+            GtkDeviceConsole.StyleCaret(terminalView);
+            terminalView.CursorVisible = true;
+            terminalView.WidgetEvent += OnKeypad;
+        }
+
+        void RenderDraft()
+        {
+            string text = prefix + draft;
+            if (output.Text != text) output.Text = text;
+            output.CaretIndex = text.Length;
+        }
+
+        output.TextChanged += (_, _) =>
+        {
+            if (command != null || closed) return;
+            string text = output.Text;
+            if (text.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                string edited = text[prefix.Length..];
+                draft = edited.Replace("\r", "").Replace('\n', ' ');
+                if (edited == draft) return;
+            }
+            // GTK is still processing the buffer edit within TextChanged.
+            Application.Instance.AsyncInvoke(() =>
+            {
+                if (!closed && !output.IsDisposed && command == null && output.Text == text) RenderDraft();
+            });
+        };
+
         async Task RunCommand()
         {
-            if (command != null || string.IsNullOrWhiteSpace(input.Text)) return;
-            string line = input.Text.Trim();
-            input.Text = "";
+            if (command != null || string.IsNullOrWhiteSpace(draft)) return;
+            string line = draft.Trim();
+            draft = "";
             history.Add(line);
             historyIndex = history.Count;
             using var active = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             command = active;
-            runButton.Enabled = input.Enabled = false;
+            output.ReadOnly = true;
+            if (terminalView != null) terminalView.CursorVisible = false;
             stop.Enabled = true;
-            Append(output, Prompt() + line + Environment.NewLine);
+            output.Text = prefix + line + Environment.NewLine;
             try
             {
-                void Write(string part) => Application.Instance.AsyncInvoke(() =>
+                void Write(string part) => Application.Instance.Invoke(() =>
                 {
                     if (!closed && !active.IsCancellationRequested && !output.IsDisposed) Append(output, part);
                 });
@@ -206,42 +264,65 @@ internal sealed partial class GtkDeviceSettings
                 if ((bool?)Member(result, "Changed") == true) HostChanged();
                 if (Member(result, "Ping") is { } ping)
                     await (Task)CallHost(shell, "RunPingAsync", ping, (System.Action<string>)(part => Write(part + Environment.NewLine)), active.Token)!;
-                if (closed || IsDisposed) return;
-                if (Member(result, "RemoteCommand") is string)
+                if (!closed && !IsDisposed && Member(result, "RemoteCommand") is string)
                     Append(output, "Open SSH / Telnet from Desktop to connect." + Environment.NewLine);
-                Append(output, Prompt() + Environment.NewLine);
             }
             catch (OperationCanceledException) { if (!closed && !IsDisposed) Append(output, "^C" + Environment.NewLine); }
             catch (Exception error) { if (!closed && !IsDisposed) Append(output, error.GetBaseException().Message + Environment.NewLine); }
             finally
             {
-                command = null;
                 if (!closed && !IsDisposed)
                 {
-                    runButton.Enabled = input.Enabled = true;
+                    prefix = output.Text + Prompt();
+                    RenderDraft();
+                    output.ReadOnly = false;
+                    if (terminalView != null) terminalView.CursorVisible = true;
                     stop.Enabled = false;
-                    input.Focus();
+                    if (output.Visible) output.Focus();
                 }
+                command = null;
             }
         }
-        closeDesktopTool = () => { closed = true; command?.Cancel(); };
-        stop.Click += (_, _) => command?.Cancel();
-        runButton.Click += async (_, _) => await RunCommand();
-        input.KeyDown += async (_, e) =>
+
+        closeDesktopTool = () =>
         {
-            if (e.Key == Keys.Enter) { e.Handled = true; await RunCommand(); }
-            if (e.Key is Keys.Up or Keys.Down)
+            closed = true;
+            if (terminalView != null && !output.IsDisposed) terminalView.WidgetEvent -= OnKeypad;
+            command?.Cancel();
+        };
+        stop.Click += (_, _) => command?.Cancel();
+        output.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Keys.C && e.Modifiers == Keys.Control && command != null && string.IsNullOrEmpty(output.SelectedText))
+            {
+                e.Handled = true;
+                command.Cancel();
+            }
+            else if (e.Key == Keys.Enter)
+            {
+                e.Handled = true;
+                await RunCommand();
+            }
+            else if (command == null && e.Key is Keys.Up or Keys.Down)
             {
                 e.Handled = true;
                 historyIndex = Math.Clamp(historyIndex + (e.Key == Keys.Up ? -1 : 1), 0, history.Count);
-                input.Text = historyIndex < history.Count ? history[historyIndex] : "";
-                input.CaretIndex = input.Text.Length;
+                draft = historyIndex < history.Count ? history[historyIndex] : "";
+                RenderDraft();
+            }
+            else if (command == null && output.CaretIndex < prefix.Length &&
+                     (e.KeyChar is { } character && !char.IsControl(character) || e.Key == Keys.V && e.Modifiers == Keys.Control))
+            {
+                output.CaretIndex = output.Text.Length;
             }
         };
-        var layout = new DynamicLayout { Spacing = new Size(6, 6) };
-        layout.Add(output, yscale: true);
-        layout.AddRow(input, runButton, stop);
-        layout.Shown += (_, _) => input.Focus();
+        var controls = new StackLayout { Orientation = Orientation.Horizontal, Items = { stop } };
+        var layout = new StackLayout
+        {
+            Spacing = 6, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Items = { new StackLayoutItem(output, true), controls }
+        };
+        layout.Shown += (_, _) => { output.Focus(); output.CaretIndex = output.Text.Length; };
         return layout;
     }
 

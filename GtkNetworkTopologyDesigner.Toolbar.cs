@@ -79,6 +79,7 @@ internal sealed partial class NetworkTopologyDesigner
         redoLayout.ToolTip = "Redo layout edit (Ctrl+Y or Ctrl+Shift+Z)";
         canvas.KeyDown += (_, e) =>
         {
+            if (chooseCable) return;
             if (e.Key == Keys.Delete && e.Modifiers == Keys.None &&
                 Devices.FirstOrDefault(device => (string?)device["Id"] == canvas.SelectedDeviceId) is { } selectedDevice)
             {
@@ -125,6 +126,7 @@ internal sealed partial class NetworkTopologyDesigner
 
     private void RestoreLayout(Stack<JsonObject> source, Stack<JsonObject> destination)
     {
+        if (chooseCable) return;
         if (!source.TryPop(out var layout)) return;
         destination.Push(CaptureLayout());
         var positions = layout["Positions"]!.AsObject();

@@ -410,6 +410,7 @@ internal sealed partial class NetworkTopologyDesigner
 
     private void StartShape(string kind)
     {
+        if (chooseCable) return;
         SetTool(null, false);
         canvas.ShapeTool = kind;
         toolStatus.Text = "Drag on the canvas to draw a " + kind.ToLowerInvariant() + ".";

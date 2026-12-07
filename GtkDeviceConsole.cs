@@ -43,8 +43,7 @@ internal sealed partial class GtkDeviceConsole : Panel
         nativeTerminal = terminal.ControlObject as Gtk.TextView;
         if (nativeTerminal != null)
         {
-            cursorStyle ??= CreateCursorStyle();
-            nativeTerminal.StyleContext.AddProvider(cursorStyle, 800);
+            StyleCaret(nativeTerminal);
             nativeTerminal.WidgetEvent += OnNativeEvent;
         }
         scrollTimer.Elapsed += (_, _) => ScrollToPrompt();
@@ -185,16 +184,20 @@ internal sealed partial class GtkDeviceConsole : Panel
         return css;
     }
 
-    [GLib.ConnectBefore]
-    private void OnNativeEvent(object sender, Gtk.WidgetEventArgs e)
+    internal static void StyleCaret(Gtk.TextView view)
+    {
+        cursorStyle ??= CreateCursorStyle();
+        view.StyleContext.AddProvider(cursorStyle, 800);
+    }
+
+    internal static char KeypadDigit(Gtk.WidgetEventArgs e)
     {
         if (e.Event is not Gdk.EventKey key || key.Type != Gdk.EventType.KeyPress ||
-            !CliReady || pendingPaste.Count != 0 ||
             (key.State & (Gdk.ModifierType.ControlMask | Gdk.ModifierType.Mod1Mask | Gdk.ModifierType.SuperMask)) != 0)
-            return;
+            return '\0';
 
         // With Num Lock off, GTK sends keypad navigation keysyms for these keys.
-        char digit = key.Key switch
+        return key.Key switch
         {
             Gdk.Key.KP_0 or Gdk.Key.KP_Insert => '0',
             Gdk.Key.KP_1 or Gdk.Key.KP_End => '1',
@@ -208,8 +211,15 @@ internal sealed partial class GtkDeviceConsole : Panel
             Gdk.Key.KP_9 or Gdk.Key.KP_Page_Up => '9',
             _ => '\0'
         };
-        if (digit == '\0') return;
 
+    }
+
+    [GLib.ConnectBefore]
+    private void OnNativeEvent(object sender, Gtk.WidgetEventArgs e)
+    {
+        if (!CliReady || pendingPaste.Count != 0) return;
+        char digit = KeypadDigit(e);
+        if (digit == '\0') return;
         e.RetVal = true;
         RunConsoleAction(() =>
         {
