@@ -1,0 +1,89 @@
+--- a/NetworkTopologyEditor.cs
++++ b/NetworkTopologyEditor.cs
+@@ -1994,7 +1994,7 @@
+             try
+             {
+                 var connectionSource = new System.Windows.Media.Imaging.BitmapImage(
+-                    new Uri("pack://application:,,,/Assets/Icons/Connection/connection.png", UriKind.Absolute));
++                    new Uri("pack://application:,,,/CertExamStudio V2.0;component/Assets/Icons/Connection/connection.png", UriKind.Absolute));
+                 var connectionContent = new StackPanel
+                 {
+                     Orientation = Orientation.Horizontal,
+--- a/StudentTopologyLab.cs
++++ b/StudentTopologyLab.cs
+@@ -146,12 +146,13 @@
+             if (_checkStatus && _statusConfigurationStamp != ConfigurationStamp())
+                 _checkStatus=false;
+         }
+-        private static string SessionFile(NetworkTopologyData authored)
++        private static string SessionFile(NetworkTopologyData authored, string? sessionScope)
+         {
+             // Use stable identifiers only, never rubric/answers, to key an instructor preview session.
+             var identity = string.Join("|", authored.Devices.Select(d => d.Id).OrderBy(x => x))
+                 + "#" + string.Join("|", authored.Links.Select(l => l.Id).OrderBy(x => x));
+             if (authored.Simlet != null) identity += "#" + JsonSerializer.Serialize(authored.Simlet);
++            if (sessionScope != null) identity += "#Gamma#" + sessionScope;
+             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                 "CertExamStudio", "StudentPbqPreviewSessions");
+@@ -205,7 +206,7 @@
+             }
+         }
+ 
+-        public StudentTopologyLab(NetworkTopologyData authored, string? questionLabel = null)
++        public StudentTopologyLab(NetworkTopologyData authored, string? questionLabel = null, string? sessionScope = null)
+         {
+             // The number originates from the instructor exam explorer, not the topology.
+             _questionLabel = string.IsNullOrWhiteSpace(questionLabel) ? "Network PBQ" : questionLabel.Trim();
+@@ -215,7 +216,7 @@
+                 Interface=r.Interface, Property=r.Property, Expected=r.Expected, Points=r.Points
+             }).ToList();
+             _student = TopologySimlet.CreateAttempt(authored);
+-            _sessionPath=SessionFile(authored);
++            _sessionPath=SessionFile(authored, sessionScope);
+             _finalPath=Path.ChangeExtension(_sessionPath,".final.json");
+             // A finalization marker takes precedence over any pending recovery data.
+             if (File.Exists(_finalPath))
+--- a/TopologyIconLibrary.cs
++++ b/TopologyIconLibrary.cs
+@@ -55,11 +55,11 @@
+             }
+             catch (Exception) { /* Corrupt / inaccessible override: use embedded icon. */ }
+             if (HasModelArtwork(kind))
+-                return new BitmapImage(new Uri("pack://application:,,,/Assets/Icons/Topology/Network/" + kind + ".png", UriKind.Absolute));
++                return new BitmapImage(new Uri("pack://application:,,,/CertExamStudio V2.0;component/Assets/Icons/Topology/Network/" + kind + ".png", UriKind.Absolute));
+             if (Defaults.TryGetValue(kind, out var encoded))
+                 return Decode(Convert.FromBase64String(encoded));
+             string category = NetworkTopologyEditor.DeviceTemplateRegistry.Category(kind);
+-            var resource = new Uri("pack://application:,,,/Assets/Icons/Topology/" + category + "/" + kind + ".png", UriKind.Absolute);
++            var resource = new Uri("pack://application:,,,/CertExamStudio V2.0;component/Assets/Icons/Topology/" + category + "/" + kind + ".png", UriKind.Absolute);
+             try { return new BitmapImage(resource); }
+             catch (IOException) { return null; }
+         }
+--- /dev/null
++++ b/GammaNetworkLabBridge.cs
+@@ -0,0 +1,24 @@
++using System.IO;
++using System.Text.Json;
++
++namespace CertExamStudio_V2._0;
++
++public static class GammaNetworkLabBridge
++{
++    public static NetworkTopologyEditor CreateDesigner(string? topology, string label, Action<string> save)
++    {
++        var editor = new NetworkTopologyEditor(topology is null ? null : ReadTopology(topology))
++        {
++            Title = label + " — Network Topology Designer"
++        };
++        editor.TopologySaved += data => save(JsonSerializer.Serialize(data));
++        return editor;
++    }
++
++    public static StudentTopologyLab CreatePreview(string topology, string label, string scope) =>
++        new StudentTopologyLab(ReadTopology(topology), label, scope);
++
++    private static NetworkTopologyData ReadTopology(string topology) =>
++        JsonSerializer.Deserialize<NetworkTopologyData>(topology)
++        ?? throw new InvalidDataException("The network topology is empty.");
++}

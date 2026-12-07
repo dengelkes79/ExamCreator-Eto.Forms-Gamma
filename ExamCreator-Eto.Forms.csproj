@@ -11,18 +11,18 @@
     <DefineConstants>$(DefineConstants);ETO_WPF</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="'$(BuildPlatform)' == 'Wpf'">
-    <WindowsNetworkSimulatorDir Condition="'$(WindowsNetworkSimulatorDir)' == ''">../CertExamStudio/bin/GammaNetworkAuthoring</WindowsNetworkSimulatorDir>
+    <WindowsNetworkSimulatorDir Condition="'$(WindowsNetworkSimulatorDir)' == ''">BundledWindowsNetworkSimulator</WindowsNetworkSimulatorDir>
   </PropertyGroup>
   <ItemGroup Condition="'$(BuildPlatform)' == 'Wpf' and Exists('$(WindowsNetworkSimulatorDir)/CertExamStudio V2.0.dll')">
-    <None Include="$(WindowsNetworkSimulatorDir)/*.dll;$(WindowsNetworkSimulatorDir)/CertExamStudio V2.0.deps.json"
+    <Content Include="$(WindowsNetworkSimulatorDir)/*.dll;$(WindowsNetworkSimulatorDir)/CertExamStudio V2.0.deps.json"
           Link="NetworkSimulator/%(RecursiveDir)%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(WindowsNetworkSimulatorDir)/runtimes/**/*"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(WindowsNetworkSimulatorDir)/runtimes/**/*"
           Link="NetworkSimulator/runtimes/%(RecursiveDir)%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(WindowsNetworkSimulatorDir)/ThirdPartyNotices/**/*"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(WindowsNetworkSimulatorDir)/ThirdPartyNotices/**/*"
           Link="NetworkSimulator/ThirdPartyNotices/%(RecursiveDir)%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest" />
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <PropertyGroup Condition="'$(BuildPlatform)' == 'Gtk'">
     <PortableNetworkSimulatorDir Condition="'$(PortableNetworkSimulatorDir)' == ''">BundledNetworkSimulator</PortableNetworkSimulatorDir>

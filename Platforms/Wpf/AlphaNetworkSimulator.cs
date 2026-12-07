@@ -35,18 +35,13 @@ public sealed partial class MainForm
                     return;
                 }
 
-                if (networkSimulator == null)
-                {
-                    string? path = FindNetworkSimulator();
-                    if (path == null) return;
-                    networkSimulator = new AlphaNetworkSimulator(path);
-                }
+                var simulator = GetWindowsNetworkSimulator();
 
                 if (question["NetworkTopology"] is not JsonObject topology)
                     throw new InvalidDataException("This question has no saved topology.");
                 string label = ExamDocument.Value(question, "Name", "Network PBQ");
                 string scope = (exam?.Path ?? exam?.Name ?? "Exam") + "|" + label;
-                var lab = networkSimulator.CreatePreview(topology.ToJsonString(), label, scope);
+                var lab = simulator.CreatePreview(topology.ToJsonString(), label, scope);
                 new WindowInteropHelper(lab).Owner = NativeHandle;
                 lab.WindowStartupLocation = Wpf.WindowStartupLocation.CenterOwner;
                 openNetworkLabs.Add(question, lab);
@@ -66,14 +61,9 @@ public sealed partial class MainForm
 
     private void ShowWindowsTopologyDesigner(JsonObject question, Action<JsonObject> save)
     {
-        if (networkSimulator == null)
-        {
-            string? path = FindNetworkSimulator();
-            if (path == null) return;
-            networkSimulator = new AlphaNetworkSimulator(path);
-        }
+        var simulator = GetWindowsNetworkSimulator();
         var exportId = exam?.NetworkAnalyzerExportId(question) ?? default;
-        var editor = networkSimulator.CreateDesigner(question["NetworkTopology"]?.ToJsonString(),
+        var editor = simulator.CreateDesigner(question["NetworkTopology"]?.ToJsonString(),
             ExamDocument.Value(question, "Name", "Network Topology"), json => save(JsonNode.Parse(json)!.AsObject()),
             exportId);
         new WindowInteropHelper(editor).Owner = NativeHandle;
@@ -81,17 +71,13 @@ public sealed partial class MainForm
         editor.ShowDialog();
     }
 
-    private string? FindNetworkSimulator()
+    private AlphaNetworkSimulator GetWindowsNetworkSimulator()
     {
+        if (networkSimulator != null) return networkSimulator;
         string bundled = Path.Combine(AppContext.BaseDirectory, "NetworkSimulator", SimulatorAssemblyName);
-        if (File.Exists(bundled)) return bundled;
-        using var dialog = new OpenFileDialog
-        {
-            Title = "Select CertExamStudio V2.0.dll from the built Alpha folder",
-            FileName = SimulatorAssemblyName
-        };
-        dialog.Filters.Add(new FileFilter("Windows simulator assembly", ".dll"));
-        return dialog.ShowDialog(this) == DialogResult.Ok ? dialog.FileName : null;
+        if (!File.Exists(bundled))
+            throw new FileNotFoundException("The bundled Windows Network Simulator is missing. Rebuild or reinstall Gamma.", bundled);
+        return networkSimulator = new AlphaNetworkSimulator(bundled);
     }
 }
 
@@ -103,18 +89,18 @@ internal sealed class AlphaNetworkSimulator
     {
         path = Path.GetFullPath(path);
         if (!File.Exists(Path.ChangeExtension(path, ".deps.json")))
-            throw new InvalidDataException("Select the Alpha assembly from its full build folder, with its .deps.json and dependencies.");
+            throw new InvalidDataException("The bundled Network Simulator dependencies are missing. Rebuild or reinstall Gamma.");
         var context = new SimulatorLoadContext(path);
         var assembly = context.LoadFromAssemblyPath(path);
         createPreview = assembly.GetType("CertExamStudio_V2._0.GammaNetworkLabBridge")?.GetMethod("CreatePreview")
-            ?? throw new InvalidDataException("Rebuild Alpha with the Gamma network lab bridge, then select the updated assembly.");
+            ?? throw new InvalidDataException("The bundled Network Simulator is missing its Gamma preview bridge. Rebuild or reinstall Gamma.");
     }
 
     internal Wpf.Window CreateDesigner(string? topology, string label, Action<string> save,
         (string Exam, string PracticeSet, string Question) exportId)
     {
         var create = createPreview.DeclaringType!.GetMethod("CreateDesigner")
-            ?? throw new InvalidDataException("Select an updated Alpha simulator build with the Windows topology designer.");
+            ?? throw new InvalidDataException("The bundled Network Simulator is missing its Windows designer bridge. Rebuild or reinstall Gamma.");
         try
         {
             var editor = (Wpf.Window)create.Invoke(null, new object?[] { topology, label, save })!;
