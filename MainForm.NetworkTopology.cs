@@ -44,6 +44,7 @@ public sealed partial class MainForm
             var editor = new NetworkTopologyDesigner(authoring, question["NetworkTopology"] as JsonObject)
             {
                 Owner = this,
+                AnalyzerExportId = current.NetworkAnalyzerExportId(question),
                 Title = ExamDocument.Value(question, "Name", "Network Lab") + " — Network Topology Designer"
             };
             topologyDesigners.Add(question, editor);

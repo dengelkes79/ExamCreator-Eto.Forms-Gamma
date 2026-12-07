@@ -1,5 +1,6 @@
 #if !ETO_WPF
 using System;
+using System.Collections;
 using System.Linq;
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
@@ -31,31 +32,77 @@ internal sealed partial class NetworkTopologyDesigner
         if (Devices.Length == 0) throw new InvalidOperationException("Add a device or import a topology first.");
         Type type = authoring.Assembly.GetType("CertExamStudio_V2._0.GammaPortableLab", true)!;
         lab = Activator.CreateInstance(type, working.ToJsonString(), true)!;
+        var topology = RuntimeTopology!;
+        CallRuntime("TopologySimulationRuntime", "SetCaptureEnabled", topology, false);
+        runtimeCaptureEnabled = false;
         var snapshot = JsonNode.Parse((string)RunLab("Describe")!)!;
         foreach (var device in snapshot["devices"]!.AsArray())
             if ((bool?)device?["power"] == true && (string?)device?["state"] != "Off")
                 RunLab("SetPower", (string)device!["id"]!, false);
-        ApplyCaptureMode();
+
+        // The portable lab ticks during construction and while initializing power.
+        // Discard those events once, before exposing the new run to the Analyzer.
+        CallRuntime("ProtocolEventJournal", "Clear", topology);
+        CallRuntime("TopologyEigrpRouting", "ClearPacketEvents", topology);
+        CallRuntime("SimulatedSpanJournal", "Clear", topology);
         RefreshLinkLights();
+        ApplyCaptureMode();
         RefreshIpMap();
     }
 
-    private void ResetDesignerLab(bool preservePower = false)
+    private void ApplyTopologyAddition(JsonObject updated, string collectionName, JsonObject added)
+    {
+        if (RuntimeTopology is { } topology)
+        {
+            // Preserve the live topology and engine instances that own device and capture state.
+            var collection = (IList)topology.GetType().GetProperty(collectionName, RuntimeMethods)!.GetValue(topology)!;
+            var itemType = collection.GetType().GenericTypeArguments[0];
+            var item = JsonSerializer.Deserialize(added.ToJsonString(), itemType)!;
+            if (collectionName == "Devices")
+                CallRuntime("TopologyDevicePower", "Off", item, null!);
+            collection.Add(item);
+        }
+        working = updated;
+        if (lab == null) EnsureLab();
+        else RefreshLinkLights();
+        RefreshTopology();
+    }
+
+    private void RemoveFromRunningTopology(string? deviceId)
+    {
+        if (lab == null || RuntimeTopology is not { } topology) return;
+        if (deviceId != null && consoleWindows.GetValueOrDefault(deviceId) is { } console) console.Close();
+        void RemoveMissing(string collectionName, JsonObject[] remaining)
+        {
+            var ids = remaining.Select(item => (string?)item["Id"]).ToHashSet();
+            var items = (IList)topology.GetType().GetProperty(collectionName, RuntimeMethods)!.GetValue(topology)!;
+            for (int i = items.Count - 1; i >= 0; i--)
+            {
+                var item = items[i]!;
+                if (!ids.Contains((string?)item.GetType().GetProperty("Id", RuntimeMethods)!.GetValue(item)))
+                    items.RemoveAt(i);
+            }
+        }
+
+        if (deviceId != null) RunLab("SetPower", deviceId, false);
+        RemoveMissing("Links", Links);
+        RemoveMissing("Devices", Devices);
+        if (deviceId != null)
+        {
+            foreach (string cache in new[] { "routers", "hosts", "pendingBoots" })
+                ((IDictionary)lab.GetType().GetField(cache, RuntimeMethods)!.GetValue(lab)!).Remove(deviceId);
+        }
+        RefreshLinkLights();
+    }
+
+    private void ResetDesignerLab()
     {
         foreach (var host in consoleWindows.Values.OfType<GtkDeviceSettings>().ToArray()) host.Close();
-        var powered = preservePower && RunLab("Describe") is string json
-            ? JsonNode.Parse(json)!["devices"]!.AsArray().Where(device => (bool?)device?["power"] == true &&
-                (string?)device?["state"] != "Off").Select(device => (string)device!["id"]!).ToHashSet()
-            : [];
         RunLab("DisconnectAdapters");
         lab = null;
         canvas.ClearRuntimeState();
         if (Devices.Length == 0) return;
         EnsureLab();
-        foreach (var device in Devices)
-            if (powered.Contains((string)device["Id"]!)) RunLab("SetPower", (string)device["Id"]!, true);
-        RefreshLinkLights();
-        RefreshIpMap();
     }
 
     private void ShowSimulationControls() => ShowTool("Simulation controls", () =>
@@ -117,6 +164,7 @@ internal sealed partial class NetworkTopologyDesigner
         if (lab == null || RunLab("Describe") is not string json) return;
         var snapshot = JsonNode.Parse(json)!;
         designerDevices = snapshot["devices"]!.AsArray();
+        RefreshAnalyzerCapture();
         var links = snapshot["links"]!.AsArray().ToDictionary(
             link => (string)link!["id"]!, link => (bool)link!["up"]!);
         var power = designerDevices.Where(device => (bool?)device?["power"] == true)
@@ -157,6 +205,42 @@ internal sealed partial class NetworkTopologyDesigner
     {
         foreach (var window in consoleWindows.Values.ToArray())
             window.Close();
+    }
+
+    private void ConfigureDeviceContextMenu()
+    {
+        var menu = new ContextMenu();
+        string? targetId = null;
+        ButtonMenuItem Add(string text, Action<string> action)
+        {
+            var item = new ButtonMenuItem { Text = text };
+            item.Click += (_, _) =>
+            {
+                if (targetId is { } id && Devices.Any(device => (string?)device["Id"] == id))
+                    Edit(() => action(id));
+            };
+            menu.Items.Add(item);
+            return item;
+        }
+
+        void OpenTab(string id, Action<GtkNetworkDeviceConsole> show)
+        {
+            OpenConsoles(id);
+            if (consoleWindows.GetValueOrDefault(id) is GtkNetworkDeviceConsole console) show(console);
+        }
+
+        Add("Edit device properties", id => OpenTab(id, console => console.ShowConfig()));
+        var open = Add("Open CLI Console (simulated)", id => OpenTab(id, console => console.ShowCli()));
+        Add("Delete device", id => DeleteCanvasItem(Devices.Single(device => (string?)device["Id"] == id)));
+
+        canvas.DeviceContextRequested += (id, point) =>
+        {
+            targetId = id;
+            var device = Devices.Single(item => (string?)item["Id"] == id);
+            open.Text = GtkDeviceSettings.HasDeviceWindow((string?)device["Kind"])
+                ? "Open Device" : "Open CLI Console (simulated)";
+            ShowTopologyMenu(menu, canvas, point);
+        };
     }
 
     private void OpenConsoles(string? id)

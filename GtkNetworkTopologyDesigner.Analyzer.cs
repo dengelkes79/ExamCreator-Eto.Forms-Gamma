@@ -15,6 +15,8 @@ internal sealed partial class NetworkTopologyDesigner
 {
     private const BindingFlags RuntimeMethods = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
     private const string AnalyzerTitle = "Network Protocol Analyzer (event summaries)";
+    internal (string Exam, string PracticeSet, string Question) AnalyzerExportId { get; init; } = ("", "", "");
+    private bool? runtimeCaptureEnabled;
     private bool CaptureEnabled => simulationMode.SelectedIndex == 1;
     private object? RuntimeTopology => lab?.GetType().GetField("attempt", RuntimeMethods)?.GetValue(lab);
     private object? CallPortable(string method, params object[] args) =>
@@ -26,9 +28,17 @@ internal sealed partial class NetworkTopologyDesigner
     private void ApplyCaptureMode()
     {
         if (!CaptureEnabled && toolWindows.TryGetValue(AnalyzerTitle, out var analyzer)) analyzer.Close();
-        if (RuntimeTopology is { } topology)
-            CallRuntime("TopologySimulationRuntime", "SetCaptureEnabled", topology, CaptureEnabled);
+        RefreshAnalyzerCapture();
         toolStatus.Text = CaptureEnabled ? "Simulation capture is enabled." : "Realtime mode. Capture is disabled.";
+    }
+
+    private void RefreshAnalyzerCapture()
+    {
+        bool enabled = CaptureEnabled && designerDevices?.Any(device =>
+            (bool?)device?["power"] != true || (string?)device?["state"] == "On") == true;
+        if (runtimeCaptureEnabled == enabled || RuntimeTopology is not { } topology) return;
+        CallRuntime("TopologySimulationRuntime", "SetCaptureEnabled", topology, enabled);
+        runtimeCaptureEnabled = enabled;
     }
 
     private void ShowRoutingAnalyzer() => Edit(() =>
@@ -44,6 +54,7 @@ internal sealed partial class NetworkTopologyDesigner
         var exam = AnalyzerField(65);
         var practice = AnalyzerField(180);
         var question = AnalyzerField(76);
+        (exam.Text, practice.Text, question.Text) = AnalyzerExportId;
         var routeOrder = AnalyzerOptions("Oldest first", "Newest first");
         var spanOrder = AnalyzerOptions("Oldest first", "Newest first");
         var host = AnalyzerField(110, "Hostname");
@@ -130,8 +141,14 @@ internal sealed partial class NetworkTopologyDesigner
         foreach (var filter in new[] { host, routeQuery, spanHost, spanQuery })
             filter.TextChanged += (_, _) => Refresh(true);
 
-        string exportPrefix() => string.Join("-", new[] { "E" + exam.Text, practice.Text, "Q" + question.Text }
-            .Select(part => new string(part.Where(character => char.IsLetterOrDigit(character) || character is '-' or '_').ToArray())));
+        string exportPrefix()
+        {
+            var numberedExam = System.Text.RegularExpressions.Regex.Match(exam.Text.Trim(), @"^(?:Exam\s*|E)?([0-9]+)$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            string examId = numberedExam.Success ? "E" + numberedExam.Groups[1].Value : exam.Text;
+            return string.Join("-", new[] { examId, practice.Text, "Q" + question.Text }
+                .Select(part => new string(part.Where(character => char.IsLetterOrDigit(character) || character is '-' or '_').ToArray())));
+        }
         void Export(string name, string content)
         {
             using var picker = new SaveFileDialog { Title = "Export " + name, FileName = $"{exportPrefix()}-{name}-{DateTime.Now:yyyyMMdd-HHmmss}.txt" };
@@ -183,8 +200,10 @@ internal sealed partial class NetworkTopologyDesigner
         layout.Items.Add(new StackLayoutItem(tabs, true));
         window.Content = layout;
         var refresh = new UITimer { Interval = .75 };
+        bool hidePending = false;
         refresh.Elapsed += (_, _) =>
         {
+            if (hidePending || !window.Visible) return;
             try { Refresh(); }
             catch (Exception error)
             {
@@ -193,8 +212,28 @@ internal sealed partial class NetworkTopologyDesigner
                 details.Text = error.GetBaseException().Message;
             }
         };
-        window.Shown += (_, _) => { Edit(() => Refresh(true)); refresh.Start(); };
-        window.Closing += (_, _) => { if (!refresh.IsDisposed) refresh.Stop(); };
+        void ResumeRefresh()
+        {
+            if (!window.Visible || hidePending || refresh.IsDisposed) return;
+            Edit(() => Refresh(true));
+            refresh.Start();
+        }
+        if (window.ControlObject is Gtk.Widget nativeWindow)
+            nativeWindow.Shown += (_, _) => ResumeRefresh();
+        window.Closing += (_, e) =>
+        {
+            if (!refresh.IsDisposed) refresh.Stop();
+            if (designerClosing) return;
+            // Reuse the native controls when the user dismisses this modeless tool.
+            e.Cancel = true;
+            if (hidePending) return;
+            hidePending = true;
+            Application.Instance.AsyncInvoke(() =>
+            {
+                hidePending = false;
+                if (!window.IsDisposed && !designerClosing) window.Visible = false;
+            });
+        };
         window.Closed += (_, _) => refresh.Dispose();
         return window;
     }

@@ -99,6 +99,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
         });
         canvas.DeviceClicked += PickCableDevice;
         canvas.DeviceActivated += id => { if (!insertLabel) OpenConsoles(id); };
+        ConfigureDeviceContextMenu();
         canvas.CanvasClicked += PlaceLabel;
         canvas.EditLabel += label => ShowLabelEditor(new PointF((float?)label["X"] ?? 0, (float?)label["Y"] ?? 0), label);
         canvas.DeleteItem += DeleteCanvasItem;
@@ -258,7 +259,12 @@ internal sealed partial class NetworkTopologyDesigner : Form
 
     internal void ImportTopology(string path, bool preload)
     {
-        Replace("Import", path, preload);
+        var imported = JsonNode.Parse((string)Call("Import", path, preload)!)!.AsObject();
+        imported["Links"] ??= new JsonArray();
+        CloseConsoles();
+        working = imported;
+        ResetDesignerLab();
+        RefreshTopology();
         ClearLayoutHistory();
         SetTool(null, false);
         canvas.Fit();
@@ -325,8 +331,24 @@ internal sealed partial class NetworkTopologyDesigner : Form
             menu.Items.Add(item);
         }
         var button = new Button { Text = title, MinimumSize = Size.Empty };
-        button.Click += (_, _) => menu.Show(button, new PointF(0, button.Height));
+        button.Click += (_, _) => ShowTopologyMenu(menu, button, new PointF(0, button.Height));
         return button;
+    }
+
+    private static void ShowTopologyMenu(ContextMenu menu, Control anchor, PointF point)
+    {
+        // Wayland needs a realized parent surface for a positioned popup.
+        if (menu.ControlObject is Gtk.Menu nativeMenu && anchor.ControlObject is Gtk.Widget widget &&
+            widget.Toplevel is Gtk.Window parent && parent.Window is { } surface &&
+            widget.TranslateCoordinates(parent, (int)point.X, (int)point.Y, out int x, out int y))
+        {
+            if (nativeMenu.AttachWidget != widget) nativeMenu.AttachWidget = widget;
+            nativeMenu.PopupAtRect(surface, new Gdk.Rectangle(x, y, 1, 1),
+                Gdk.Gravity.SouthWest, Gdk.Gravity.NorthWest, null);
+            return;
+        }
+
+        menu.Show(anchor, point);
     }
     private static Button Button(string text, Action action)
     {
@@ -382,9 +404,10 @@ internal sealed partial class NetworkTopologyDesigner : Form
             while (names.Contains(prefix + index)) index++;
             deviceName = prefix + index;
         }
-        Replace("AddDevice", working.ToJsonString(), component, deviceName);
-        var added = Devices.Last();
+        var topology = JsonNode.Parse((string)Call("AddDevice", working.ToJsonString(), component, deviceName)!)!.AsObject();
+        var added = topology["Devices"]!.AsArray().Last()!.AsObject();
         TopologyDesignerCanvas.SetLocation(added, point);
+        ApplyTopologyAddition(topology, "Devices", added);
         canvas.SelectDevice((string)added["Id"]!);
         name.Text = "";
         previousLayout = CaptureLayout();
@@ -448,20 +471,12 @@ internal sealed partial class NetworkTopologyDesigner : Form
 
     private void ConnectEndpoints(Endpoint left, Endpoint right)
     {
-        Replace("AddCable", working.ToJsonString(), left.DeviceId, left.Port, right.DeviceId, right.Port);
+        var topology = JsonNode.Parse((string)Call("AddCable", working.ToJsonString(), left.DeviceId, left.Port, right.DeviceId, right.Port)!)!.AsObject();
+        ApplyTopologyAddition(topology, "Links", topology["Links"]!.AsArray().Last()!.AsObject());
         SetTool(null, false);
     }
 
     private object? Call(string operation, params object[] args) => authoring.GetMethod(operation)!.Invoke(null, args);
-
-    private void Replace(string operation, params object[] args)
-    {
-        working = JsonNode.Parse((string)Call(operation, args)!)!.AsObject();
-        if (operation == "Import") CloseConsoles();
-        working["Links"] ??= new JsonArray();
-        ResetDesignerLab(preservePower: operation != "Import");
-        RefreshTopology();
-    }
 
     private void Edit(Action action)
     {

@@ -35,6 +35,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
     internal event Action<string, PointF>? ComponentDropped;
     internal event Action<string>? DeviceClicked;
     internal event Action<string>? DeviceActivated;
+    internal event Action<string, PointF>? DeviceContextRequested;
     internal event Action<PointF>? CanvasClicked;
     internal bool CableMode { get; set; }
     internal bool DeleteMode { get; set; }
@@ -134,6 +135,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
         };
         if (ControlObject is Gtk.Widget native)
         {
+            native.CanFocus = true;
             Gtk.Drag.DestSet(native, Gtk.DestDefaults.All,
                 new[] { new Gtk.TargetEntry("UTF8_STRING", (Gtk.TargetFlags)0, 0) }, Gdk.DragAction.Copy);
             native.DragDataReceived += (_, e) =>
@@ -144,6 +146,15 @@ internal sealed class TopologyDesignerCanvas : Drawable
         }
         MouseDown += (_, e) =>
         {
+            if (!ReadOnly && e.Buttons is MouseButtons.Primary or MouseButtons.Alternate) Focus();
+            if (e.Buttons == MouseButtons.Alternate && DeviceContextRequested != null && HitDevice(e.Location) is { } target)
+            {
+                string id = (string)target["Id"]!;
+                SelectDevice(id);
+                e.Handled = true;
+                DeviceContextRequested.Invoke(id, e.Location);
+                return;
+            }
             if (!e.Buttons.HasFlag(MouseButtons.Primary)) return;
             PointF position = ToWorld(e.Location);
             pressedAt = null;

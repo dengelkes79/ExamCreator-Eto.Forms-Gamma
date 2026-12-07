@@ -49,6 +49,24 @@ internal sealed partial class ExamDocument
 
     internal bool ShowsDescription => Flag(document, "ShowDescription");
 
+    internal (string Exam, string PracticeSet, string Question) NetworkAnalyzerExportId(JsonObject question)
+    {
+        string examName = Name.Trim();
+        var numberedExam = System.Text.RegularExpressions.Regex.Match(examName, @"^Exam\s*([0-9]+)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (numberedExam.Success) examName = "Exam " + numberedExam.Groups[1].Value;
+        string practiceSetId = Value(question, "PracticeSetId");
+        var practiceSet = Entries("PracticeSets").FirstOrDefault(set => Value(set, "Id") == practiceSetId);
+        string practiceSetName = practiceSet == null ? "" : Value(practiceSet, "Title");
+        var match = System.Text.RegularExpressions.Regex.Match(Value(question, "Name").Trim(),
+            @"^(?:Question\s+|Q)?([0-9]+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (match.Success) return (examName, practiceSetName, match.Groups[1].Value);
+
+        var questionsInSet = Questions.Where(item => Value(item, "PracticeSetId") == practiceSetId).ToArray();
+        int index = Array.IndexOf(questionsInSet, question);
+        return (examName, practiceSetName, index >= 0 ? (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : "");
+    }
+
     internal JsonObject AddPracticeSet(string title)
     {
         title = title.Trim();

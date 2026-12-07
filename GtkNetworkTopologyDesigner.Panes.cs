@@ -28,6 +28,7 @@ internal sealed partial class NetworkTopologyDesigner
     {
         if (toolWindows.TryGetValue(key, out var existing))
         {
+            if (!existing.Visible) existing.Show();
             if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
             existing.BringToFront();
             return existing;
@@ -129,8 +130,12 @@ internal sealed partial class NetworkTopologyDesigner
         }
         if (isDevice || isLink)
         {
-            CloseConsoles();
-            ResetDesignerLab();
+            if (Devices.Length == 0 || isDevice && (string?)item["Kind"] == "Cloud")
+            {
+                CloseConsoles();
+                ResetDesignerLab();
+            }
+            else RemoveFromRunningTopology(isDevice ? id : null);
             ClearLayoutHistory();
         }
         else
@@ -198,7 +203,11 @@ internal sealed partial class NetworkTopologyDesigner
                 ((string?)link["ToId"] == id && string.Equals((string?)link["ToInterface"], port, StringComparison.OrdinalIgnoreCase)))))
                 entries.Items.Add(new Label { Text = $"● {ShortPort(port)} (available)", TextColor = Colors.Gray });
             string caption = $"{names[id]} ({(string?)device["Kind"]})";
-            var button = Button(caption, () => canvas.SelectDevice(id));
+            var button = Button(caption, () =>
+            {
+                canvas.SelectDevice(id);
+                canvas.Focus();
+            });
             var group = new Expander { Header = button, Expanded = summaryExpanded.GetValueOrDefault(id, true), Content = entries };
             group.ExpandedChanged += (_, _) => summaryExpanded[id] = group.Expanded;
             summaryNames[id] = (button, device, caption);

@@ -45,6 +45,7 @@ internal sealed class GtkNetworkDeviceConsole : Form
     private string? configSignature;
     internal void ShowConfig() => tabs.SelectedIndex = 1;
     internal void ShowPhysical() => tabs.SelectedIndex = 0;
+    internal void ShowCli() => tabs.SelectedIndex = 2;
     private Action updateEditor = () => { };
 
     internal static bool Supports(string? kind) => HasTopologyHostname(kind) || kind == "Firewall";

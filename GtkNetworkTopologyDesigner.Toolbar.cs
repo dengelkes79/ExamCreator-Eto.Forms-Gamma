@@ -75,6 +75,28 @@ internal sealed partial class NetworkTopologyDesigner
     private void ConfigureLayoutHistory()
     {
         canvas.MouseUp += (_, _) => RecordLayout();
+        undoLayout.ToolTip = "Undo layout edit (Ctrl+Z)";
+        redoLayout.ToolTip = "Redo layout edit (Ctrl+Y or Ctrl+Shift+Z)";
+        canvas.KeyDown += (_, e) =>
+        {
+            if (e.Key == Keys.Delete && e.Modifiers == Keys.None &&
+                Devices.FirstOrDefault(device => (string?)device["Id"] == canvas.SelectedDeviceId) is { } selectedDevice)
+            {
+                e.Handled = true;
+                DeleteCanvasItem(selectedDevice);
+            }
+            else if (e.Key == Keys.Z && e.Modifiers == Keys.Control && undoLayout.Enabled)
+            {
+                e.Handled = true;
+                undoLayout.PerformClick();
+            }
+            else if ((e.Key == Keys.Y && e.Modifiers == Keys.Control ||
+                      e.Key == Keys.Z && e.Modifiers == (Keys.Control | Keys.Shift)) && redoLayout.Enabled)
+            {
+                e.Handled = true;
+                redoLayout.PerformClick();
+            }
+        };
         ClearLayoutHistory();
     }
 
