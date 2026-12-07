@@ -22,27 +22,16 @@ internal sealed partial class NetworkTopologyDesigner
         button.ToolTip = help;
         var theme = Gtk.IconTheme.Default;
         string name = theme.HasIcon(icon) ? icon : icon + "-symbolic";
-        if (icon is "media-playback-start" or "media-playback-pause" or "media-playback-stop")
+        if (icon == "media-playback-start")
         {
-            var image = new Bitmap(20, 20, PixelFormat.Format32bppRgba);
-            using var graphics = new Graphics(image);
-            var ink = Color.FromArgb(29, 35, 42);
-            if (icon == "media-playback-start")
-            {
-                if (text.Length > 0)
-                {
-                    graphics.FillEllipse(Color.FromArgb(32, 165, 60), 1, 1, 18, 18);
-                    ink = Colors.White;
-                }
-                graphics.FillPolygon(ink, new[] { new PointF(7, 4), new PointF(15, 10), new PointF(7, 16) });
-            }
-            else if (icon == "media-playback-pause")
-            {
-                graphics.FillRectangle(ink, 5, 4, 3, 12);
-                graphics.FillRectangle(ink, 12, 4, 3, 12);
-            }
-            else graphics.FillRectangle(ink, 5, 5, 10, 10);
-            button.Image = image;
+            const string artwork = """
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+                  <circle cx="10" cy="10" r="9" fill="#20a53c"/>
+                  <path d="M7 4 L15 10 L7 16 Z" fill="white"/>
+                </svg>
+                """;
+            using var pixels = new Gdk.Pixbuf(System.Text.Encoding.UTF8.GetBytes(artwork));
+            button.Image = new Bitmap(pixels.SaveToBuffer("png"));
         }
         else if (theme.HasIcon(name))
         {
@@ -60,12 +49,7 @@ internal sealed partial class NetworkTopologyDesigner
                 "network-workgroup" => "⌘", "edit-paste" => "▤",
                 _ => "•"
             };
-            var image = new Bitmap(20, 20, PixelFormat.Format32bppRgba);
-            using var graphics = new Graphics(image);
-            using var font = SystemFonts.Bold(12);
-            var size = graphics.MeasureString(font, glyph);
-            graphics.DrawText(font, Color.FromArgb(32, 40, 50), (20 - size.Width) / 2, (20 - size.Height) / 2, glyph);
-            button.Image = image;
+            button.Text = text.Length == 0 ? glyph : glyph + " " + text;
         }
         button.ImageNextToText = true;
 
