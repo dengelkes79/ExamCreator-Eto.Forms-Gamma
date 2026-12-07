@@ -58,7 +58,8 @@ internal sealed partial class GtkDeviceConsole : Panel
         });
         terminal.KeyDown += (_, e) => RunConsoleAction(() =>
         {
-            if (e.Key == Keys.V && e.Modifiers == Keys.Control && terminalMenus)
+            if (terminalMenus && (e.Key == Keys.V && e.Modifiers == Keys.Control ||
+                                  e.Key == Keys.Insert && e.Modifiers == Keys.Shift))
             {
                 e.Handled = true;
                 PreviewClipboard();
@@ -217,6 +218,19 @@ internal sealed partial class GtkDeviceConsole : Panel
     [GLib.ConnectBefore]
     private void OnNativeEvent(object sender, Gtk.WidgetEventArgs e)
     {
+        if (terminalMenus && e.Event is Gdk.EventKey key && key.Type == Gdk.EventType.KeyPress)
+        {
+            const Gdk.ModifierType shortcutModifiers = Gdk.ModifierType.ControlMask | Gdk.ModifierType.ShiftMask |
+                Gdk.ModifierType.Mod1Mask | Gdk.ModifierType.SuperMask;
+            var modifiers = key.State & shortcutModifiers;
+            if ((key.Key is Gdk.Key.v or Gdk.Key.V && modifiers == Gdk.ModifierType.ControlMask) ||
+                (key.Key == Gdk.Key.Insert && modifiers == Gdk.ModifierType.ShiftMask))
+            {
+                e.RetVal = true;
+                PreviewClipboard();
+                return;
+            }
+        }
         if (!CliReady || pendingPaste.Count != 0) return;
         char digit = KeypadDigit(e);
         if (digit == '\0') return;
