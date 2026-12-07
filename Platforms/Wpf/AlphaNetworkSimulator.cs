@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Runtime.Loader;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Windows.Interop;
 using Eto.Forms;
 using Wpf = System.Windows;
@@ -71,8 +72,10 @@ public sealed partial class MainForm
             if (path == null) return;
             networkSimulator = new AlphaNetworkSimulator(path);
         }
+        var exportId = exam?.NetworkAnalyzerExportId(question) ?? default;
         var editor = networkSimulator.CreateDesigner(question["NetworkTopology"]?.ToJsonString(),
-            ExamDocument.Value(question, "Name", "Network Topology"), json => save(JsonNode.Parse(json)!.AsObject()));
+            ExamDocument.Value(question, "Name", "Network Topology"), json => save(JsonNode.Parse(json)!.AsObject()),
+            exportId);
         new WindowInteropHelper(editor).Owner = NativeHandle;
         editor.WindowStartupLocation = Wpf.WindowStartupLocation.CenterOwner;
         editor.ShowDialog();
@@ -107,11 +110,22 @@ internal sealed class AlphaNetworkSimulator
             ?? throw new InvalidDataException("Rebuild Alpha with the Gamma network lab bridge, then select the updated assembly.");
     }
 
-    internal Wpf.Window CreateDesigner(string? topology, string label, Action<string> save)
+    internal Wpf.Window CreateDesigner(string? topology, string label, Action<string> save,
+        (string Exam, string PracticeSet, string Question) exportId)
     {
         var create = createPreview.DeclaringType!.GetMethod("CreateDesigner")
             ?? throw new InvalidDataException("Select an updated Alpha simulator build with the Windows topology designer.");
-        try { return (Wpf.Window)create.Invoke(null, new object?[] { topology, label, save })!; }
+        try
+        {
+            var editor = (Wpf.Window)create.Invoke(null, new object?[] { topology, label, save })!;
+            var type = editor.GetType();
+            // Alpha uses the trailing number of the top-level exam name for export filenames.
+            string examNumber = Regex.Match(exportId.Exam ?? "", @"[0-9]+$").Value;
+            type.GetProperty("ExportExamNumber")?.SetValue(editor, examNumber);
+            type.GetProperty("ExportPracticeSetName")?.SetValue(editor, exportId.PracticeSet ?? "");
+            type.GetProperty("ExportQuestionNumber")?.SetValue(editor, exportId.Question ?? "");
+            return editor;
+        }
         catch (TargetInvocationException error) when (error.InnerException != null)
         {
             ExceptionDispatchInfo.Throw(error.InnerException);
