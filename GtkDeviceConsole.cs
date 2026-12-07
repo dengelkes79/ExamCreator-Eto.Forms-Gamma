@@ -1,6 +1,7 @@
 #if !ETO_WPF
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using Eto.Drawing;
 using Eto.Forms;
 
@@ -45,6 +46,8 @@ internal sealed partial class GtkDeviceConsole : Panel
         {
             StyleCaret(nativeTerminal);
             nativeTerminal.WidgetEvent += OnNativeEvent;
+            nativeTerminal.Mapped += OnTerminalMapped;
+            nativeTerminal.Unmapped += OnTerminalUnmapped;
         }
         scrollTimer.Elapsed += (_, _) => ScrollToPrompt();
         bootTimer.Elapsed += (_, _) => RunConsoleAction(WriteNextBootLine);
@@ -377,7 +380,12 @@ internal sealed partial class GtkDeviceConsole : Panel
         {
             StopScrolling();
             scrollTimerDisposed = true;
-            if (nativeTerminal != null) nativeTerminal.WidgetEvent -= OnNativeEvent;
+            if (nativeTerminal != null && nativeTerminal.Handle != IntPtr.Zero)
+            {
+                nativeTerminal.WidgetEvent -= OnNativeEvent;
+                nativeTerminal.Mapped -= OnTerminalMapped;
+                nativeTerminal.Unmapped -= OnTerminalUnmapped;
+            }
             scrollTimer.Dispose();
             bootTimer.Dispose();
             pasteTimer.Dispose();
@@ -385,16 +393,26 @@ internal sealed partial class GtkDeviceConsole : Panel
         base.Dispose(disposing);
     }
 
+    private void OnTerminalMapped(object? sender, EventArgs e) => KeepCaretVisible();
+
+    private void OnTerminalUnmapped(object? sender, EventArgs e) => StopScrolling();
+
     private void ScrollToPrompt()
     {
-        if (scrollPasses <= 0 || scrollTimerDisposed || IsDisposed || terminal.IsDisposed || !terminal.Visible)
+        if (scrollPasses <= 0 || scrollTimerDisposed || IsDisposed || terminal.IsDisposed ||
+            nativeTerminal == null || nativeTerminal.Handle == IntPtr.Zero || !nativeTerminal.IsMapped)
         {
             StopScrolling();
             return;
         }
         try
         {
-            terminal.ScrollToEnd();
+            // Read the mapped text view's GTK-owned adjustment directly. No
+            // scrollbar lookup or temporary managed GObject wrapper is needed.
+            IntPtr adjustment = GetVerticalAdjustment(nativeTerminal.Handle);
+            if (adjustment != IntPtr.Zero)
+                SetAdjustmentValue(adjustment, Math.Max(GetAdjustmentLower(adjustment),
+                    GetAdjustmentUpper(adjustment) - GetAdjustmentPageSize(adjustment)));
             if (--scrollPasses == 0) StopScrolling();
         }
         catch (Exception error)
@@ -403,6 +421,21 @@ internal sealed partial class GtkDeviceConsole : Panel
             GtkExceptionPopup.Report(ParentWindow, "Console scrolling failed", error);
         }
     }
+
+    [DllImport("libgtk-3.so.0", EntryPoint = "gtk_scrollable_get_vadjustment")]
+    private static extern IntPtr GetVerticalAdjustment(IntPtr view);
+
+    [DllImport("libgtk-3.so.0", EntryPoint = "gtk_adjustment_get_lower")]
+    private static extern double GetAdjustmentLower(IntPtr adjustment);
+
+    [DllImport("libgtk-3.so.0", EntryPoint = "gtk_adjustment_get_upper")]
+    private static extern double GetAdjustmentUpper(IntPtr adjustment);
+
+    [DllImport("libgtk-3.so.0", EntryPoint = "gtk_adjustment_get_page_size")]
+    private static extern double GetAdjustmentPageSize(IntPtr adjustment);
+
+    [DllImport("libgtk-3.so.0", EntryPoint = "gtk_adjustment_set_value")]
+    private static extern void SetAdjustmentValue(IntPtr adjustment, double value);
 
     private void Render(int? inputCaret = null)
     {
