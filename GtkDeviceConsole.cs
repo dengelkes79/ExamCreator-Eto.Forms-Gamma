@@ -30,8 +30,8 @@ internal sealed partial class GtkDeviceConsole : Panel
     internal string DisplayText => terminal.Text;
     internal event Action? DisplayChanged;
     private readonly UITimer scrollTimer = new() { Interval = .04 };
-    private int scrollPasses;
     private bool scrollTimerDisposed;
+    private int scrollPasses;
 
     internal GtkDeviceConsole(Func<string> getPrompt, Func<string, string> execute,
         Func<string, string?> commandHelp, Func<string, string> complete)
@@ -184,7 +184,10 @@ internal sealed partial class GtkDeviceConsole : Panel
     private static Gtk.CssProvider CreateCursorStyle()
     {
         var css = new Gtk.CssProvider();
-        css.LoadFromData("textview { caret-color: #b2e8bd; }");
+        css.LoadFromData("textview, textview text { caret-color: #b2e8bd; }");
+        var settings = Gtk.Settings.Default;
+        settings.CursorBlink = true;
+        if (settings.CursorBlinkTimeout == 0) settings.CursorBlinkTimeout = 10;
         return css;
     }
 
@@ -292,8 +295,7 @@ internal sealed partial class GtkDeviceConsole : Panel
         if (string.IsNullOrWhiteSpace(messages)) return;
         int caret = Math.Clamp(terminal.CaretIndex - Prefix.Length, 0, input.Length);
         AppendTranscript(messages.TrimEnd() + Environment.NewLine);
-        Render();
-        terminal.CaretIndex = Prefix.Length + caret;
+        Render(caret);
     }
 
     private void ReadInput()
@@ -313,7 +315,6 @@ internal sealed partial class GtkDeviceConsole : Panel
             if (setup == InitialSetup.None && edited == input.Insert(mark, "?") && ShowHelp(mark)) return;
             input = edited;
             if (text != prefix + input) Render();
-            else KeepCaretVisible();
             return;
         }
 
@@ -377,7 +378,7 @@ internal sealed partial class GtkDeviceConsole : Panel
     private void KeepCaretVisible()
     {
         if (scrollTimerDisposed || !terminal.Loaded) return;
-        // GTK updates a large TextView in batches after replacing its buffer.
+        // A new transcript or prompt can change the scroll bounds over several GTK layout passes.
         scrollPasses = 3;
         scrollTimer.Start();
     }
@@ -413,27 +414,20 @@ internal sealed partial class GtkDeviceConsole : Panel
 
     private void ScrollToPrompt()
     {
-        if (scrollPasses <= 0 || scrollTimerDisposed || IsDisposed || terminal.IsDisposed ||
-            nativeTerminal == null || nativeTerminal.Handle == IntPtr.Zero || !nativeTerminal.IsMapped)
+        if (nativeTerminal == null || nativeTerminal.Handle == IntPtr.Zero || !nativeTerminal.IsMapped)
         {
             StopScrolling();
             return;
         }
-        try
+
+        var adjustment = GetVerticalAdjustment(nativeTerminal.Handle);
+        if (adjustment != IntPtr.Zero && terminal.CaretIndex >= Prefix.Length)
         {
-            // Read the mapped text view's GTK-owned adjustment directly. No
-            // scrollbar lookup or temporary managed GObject wrapper is needed.
-            IntPtr adjustment = GetVerticalAdjustment(nativeTerminal.Handle);
-            if (adjustment != IntPtr.Zero)
-                SetAdjustmentValue(adjustment, Math.Max(GetAdjustmentLower(adjustment),
-                    GetAdjustmentUpper(adjustment) - GetAdjustmentPageSize(adjustment)));
-            if (--scrollPasses == 0) StopScrolling();
+            double bottom = Math.Max(GetAdjustmentLower(adjustment),
+                GetAdjustmentUpper(adjustment) - GetAdjustmentPageSize(adjustment));
+            if (GetAdjustmentValue(adjustment) < bottom - 1) SetAdjustmentValue(adjustment, bottom);
         }
-        catch (Exception error)
-        {
-            StopScrolling();
-            GtkExceptionPopup.Report(ParentWindow, "Console scrolling failed", error);
-        }
+        if (--scrollPasses == 0) StopScrolling();
     }
 
     [DllImport("libgtk-3.so.0", EntryPoint = "gtk_scrollable_get_vadjustment")]
@@ -451,6 +445,40 @@ internal sealed partial class GtkDeviceConsole : Panel
     [DllImport("libgtk-3.so.0", EntryPoint = "gtk_adjustment_set_value")]
     private static extern void SetAdjustmentValue(IntPtr adjustment, double value);
 
+    [DllImport("libgtk-3.so.0", EntryPoint = "gtk_adjustment_get_value")]
+    private static extern double GetAdjustmentValue(IntPtr adjustment);
+
+    internal static void ScrollToCaret(Gtk.TextView? view)
+    {
+        if (view == null || view.Handle == IntPtr.Zero || !view.IsMapped) return;
+        // Keep these GTK-owned pointers within this call instead of wrapping them as GObjects.
+        var buffer = GetTextBuffer(view.Handle);
+        ScrollToMark(view.Handle, GetInsertMark(buffer), 0, false, 0, 0);
+    }
+
+    internal static void UpdateTerminalText(TextArea area, string text, int caret)
+    {
+        string previous = area.Text;
+        if (previous != text)
+        {
+            int start = 0;
+            while (start < previous.Length && start < text.Length && previous[start] == text[start]) start++;
+            if (start > 0 && char.IsHighSurrogate(previous[start - 1])) start--;
+            area.Selection = new Range<int>(start, previous.Length);
+            area.SelectedText = text[start..];
+        }
+        if (area.CaretIndex != caret) area.CaretIndex = caret;
+    }
+
+    [DllImport("libgtk-3.so.0", EntryPoint = "gtk_text_view_get_buffer")]
+    private static extern IntPtr GetTextBuffer(IntPtr view);
+
+    [DllImport("libgtk-3.so.0", EntryPoint = "gtk_text_buffer_get_insert")]
+    private static extern IntPtr GetInsertMark(IntPtr buffer);
+
+    [DllImport("libgtk-3.so.0", EntryPoint = "gtk_text_view_scroll_to_mark")]
+    private static extern void ScrollToMark(IntPtr view, IntPtr mark, double margin, [MarshalAs(UnmanagedType.Bool)] bool align, double x, double y);
+
     private void Render(int? inputCaret = null)
     {
         int version = ++renderVersion;
@@ -467,10 +495,12 @@ internal sealed partial class GtkDeviceConsole : Panel
         rendering = true;
         try
         {
-            terminal.Text = Prefix + VisibleInput;
-            terminal.CaretIndex = inputCaret is int caret
-                ? Prefix.Length + Math.Clamp(caret, 0, input.Length)
-                : terminal.Text.Length;
+            string prefix = Prefix;
+            string text = prefix + VisibleInput;
+            int caret = inputCaret is int index
+                ? prefix.Length + Math.Clamp(index, 0, input.Length)
+                : text.Length;
+            UpdateTerminalText(terminal, text, caret);
         }
         finally { rendering = false; }
         DisplayChanged?.Invoke();

@@ -182,6 +182,7 @@ internal sealed partial class GtkDeviceSettings
         int historyIndex = 0;
         CancellationTokenSource? command = null;
         bool closed = false;
+        bool rendering = false;
         string draft = "";
         string Prompt() => (string?)Member(shell, "Prompt") ?? "";
         string prefix = Prompt();
@@ -201,8 +202,7 @@ internal sealed partial class GtkDeviceSettings
             int end = Math.Clamp(selection.End - prefix.Length, start, draft.Length);
             if (selection.End < prefix.Length) start = end = draft.Length;
             draft = draft[..start] + digit + draft[end..];
-            RenderDraft();
-            output.CaretIndex = prefix.Length + start + 1;
+            RenderDraft(start + 1);
         }
 
         if (terminalView != null)
@@ -212,16 +212,20 @@ internal sealed partial class GtkDeviceSettings
             terminalView.WidgetEvent += OnKeypad;
         }
 
-        void RenderDraft()
+        void RenderDraft(int? caret = null)
         {
-            string text = prefix + draft;
-            if (output.Text != text) output.Text = text;
-            output.CaretIndex = text.Length;
+            rendering = true;
+            try
+            {
+                GtkDeviceConsole.UpdateTerminalText(output, prefix + draft, prefix.Length + (caret ?? draft.Length));
+            }
+            finally { rendering = false; }
+            GtkDeviceConsole.ScrollToCaret(terminalView);
         }
 
         output.TextChanged += (_, _) =>
         {
-            if (command != null || closed) return;
+            if (command != null || closed || rendering) return;
             string text = output.Text;
             if (text.StartsWith(prefix, StringComparison.Ordinal))
             {
@@ -248,7 +252,9 @@ internal sealed partial class GtkDeviceSettings
             output.ReadOnly = true;
             if (terminalView != null) terminalView.CursorVisible = false;
             stop.Enabled = true;
-            output.Text = prefix + line + Environment.NewLine;
+            string submitted = prefix + line + Environment.NewLine;
+            GtkDeviceConsole.UpdateTerminalText(output, submitted, submitted.Length);
+            GtkDeviceConsole.ScrollToCaret(terminalView);
             try
             {
                 void Write(string part) => Application.Instance.Invoke(() =>
