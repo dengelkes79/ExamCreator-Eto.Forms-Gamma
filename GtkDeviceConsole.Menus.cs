@@ -10,6 +10,7 @@ namespace ExamCreator_Eto.Forms;
 internal sealed partial class GtkDeviceConsole
 {
     private bool terminalMenus;
+    private bool clipboardReadPending;
     private Form? pastePreview;
     private readonly Queue<string> pendingPaste = new();
     private readonly UITimer pasteTimer = new() { Interval = .04 };
@@ -184,15 +185,44 @@ internal sealed partial class GtkDeviceConsole
 
     private void PreviewClipboard() => RunConsoleAction(() =>
     {
-        if (!CliReady || setup != InitialSetup.None || ParentWindow is not Form owner) return;
+        if (ParentWindow is not Form owner || owner.IsDisposed) return;
+        if (!CliReady || setup != InitialSetup.None)
+        {
+            MessageBox.Show(owner, "Wait for the device to boot and finish any initial setup before pasting.", "Console Paste");
+            return;
+        }
         if (pastePreview is { } existing)
         {
             if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
             existing.BringToFront();
             return;
         }
-        using var clipboard = new Clipboard();
-        if (clipboard.Text is not { Length: > 0 } text) return;
+        if (clipboardReadPending || nativeTerminal is not { } widget) return;
+        var clipboard = Gtk.Clipboard.GetForDisplay(widget.Display, Gdk.Atom.Intern("CLIPBOARD", false));
+        clipboardReadPending = true;
+        try
+        {
+            clipboard.RequestText((_, text) => RunConsoleAction(() =>
+            {
+                clipboardReadPending = false;
+                if (IsDisposed || owner.IsDisposed || !owner.Visible || !CliReady || setup != InitialSetup.None) return;
+                if (string.IsNullOrEmpty(text))
+                {
+                    MessageBox.Show(owner, "The clipboard does not contain text.", "Console Paste");
+                    return;
+                }
+                ShowPastePreview(owner, text);
+            }));
+        }
+        catch
+        {
+            clipboardReadPending = false;
+            throw;
+        }
+    });
+
+    private void ShowPastePreview(Form owner, string text)
+    {
         var dialog = new Form { Title = "Paste preview", ClientSize = new Size(700, 480), Owner = owner };
         var preview = new TextArea { Text = text, Wrap = false, Font = new Font(FontFamilies.Monospace, 14) };
         var send = new Button { Text = "Send" };
@@ -214,7 +244,7 @@ internal sealed partial class GtkDeviceConsole
         pastePreview = dialog;
         dialog.Closed += (_, _) => pastePreview = null;
         dialog.Show();
-    });
+    }
 
     private void PasteText(string text)
     {
