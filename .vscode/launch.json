@@ -14,7 +14,8 @@
         "DOTNET_DbgMiniDumpType": "3",
         "DOTNET_DbgMiniDumpName": "${env:HOME}/.local/share/CertExamStudio-Gamma/diagnostics/gamma-%p-%t.dmp",
         "DOTNET_EnableCrashReport": "1",
-        "DOTNET_CreateDumpDiagnostics": "1"
+        "DOTNET_CreateDumpDiagnostics": "1",
+        "MONO_CAIRO_DEBUG_DISPOSE": "1"
       }
     }
   ]
