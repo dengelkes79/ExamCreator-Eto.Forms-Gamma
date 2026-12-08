@@ -48,7 +48,7 @@ public sealed partial class MainForm
             };
             // A transient GTK window can lose minimize and maximize under GNOME.
             // Keep the designer a toplevel and close it with the exam window.
-            GtkWindowControls.UseIndependentTitleBar(editor);
+            GtkWindowControls.UseIndependentTitleBar(editor, "designer");
             topologyDesigners.Add(question, editor);
             editor.TopologySaved += SaveTopology;
             void CloseDesigner(object? sender, EventArgs args) => editor.Close();

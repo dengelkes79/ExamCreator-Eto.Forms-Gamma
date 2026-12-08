@@ -34,7 +34,7 @@ internal sealed partial class NetworkTopologyDesigner
             return existing;
         }
         var window = create();
-        if (independent) GtkWindowControls.UseIndependentTitleBar(window);
+        if (independent) GtkWindowControls.UseIndependentTitleBar(window, "routing-analyzer");
         else window.Owner ??= this;
         window.Closed += (_, _) => toolWindows.Remove(key);
         toolWindows.Add(key, window);

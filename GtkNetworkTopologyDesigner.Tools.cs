@@ -413,7 +413,7 @@ internal sealed partial class NetworkTopologyDesigner
                 var host = new GtkDeviceSettings(id, RunLab, () => SaveHostConfiguration(id), () => lab, SaveDeviceConfiguration);
                 host.Closed += (_, _) => consoleWindows.Remove(id);
                 consoleWindows.Add(id, host);
-                GtkWindowControls.UseIndependentTitleBar(host);
+                GtkWindowControls.UseIndependentTitleBar(host, "device-" + id);
                 DeferDeviceWindowClose(host);
                 host.Show();
                 return;
@@ -447,7 +447,7 @@ internal sealed partial class NetworkTopologyDesigner
                 };
                 consoleWindows.Add(id, router);
                 consoleListeners.Add((id, terminal));
-                GtkWindowControls.UseIndependentTitleBar(router);
+                GtkWindowControls.UseIndependentTitleBar(router, "device-" + id);
                 DeferDeviceWindowClose(router);
                 router.Show();
                 return;
