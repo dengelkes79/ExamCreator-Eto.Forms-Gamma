@@ -11,7 +11,6 @@ namespace ExamCreator_Eto.Forms;
 internal sealed partial class NetworkTopologyDesigner
 {
     private readonly Dictionary<string, Form> toolWindows = new(StringComparer.Ordinal);
-    private readonly HashSet<Panel> pendingPaneTransfers = new();
     private bool deleteMode;
     private readonly Dictionary<string, bool> summaryExpanded = new();
     private readonly Dictionary<string, bool> ipExpanded = new();
@@ -44,6 +43,7 @@ internal sealed partial class NetworkTopologyDesigner
 
     private void CloseTools()
     {
+        foreach (var pane in designerPanes) pane.Floating?.Close();
         foreach (var window in toolWindows.Values.ToArray()) window.Close();
     }
 
@@ -51,49 +51,6 @@ internal sealed partial class NetworkTopologyDesigner
     {
         Content = content, Border = BorderType.None, ExpandContentWidth = true
     };
-
-    private void TogglePane(Panel dock, Control panel, string title, Size size)
-    {
-        if (!pendingPaneTransfers.Add(dock)) return;
-        // The clicked GTK button belongs to the pane. Let its native signal finish before moving it.
-        Application.Instance.AsyncInvoke(() =>
-        {
-            pendingPaneTransfers.Remove(dock);
-            if (designerClosing || IsDisposed) return;
-            if (toolWindows.TryGetValue(title, out var existing))
-            {
-                existing.Close();
-                return;
-            }
-            dock.Content = null;
-            dock.Visible = false;
-            ShowTool(title, () =>
-            {
-                var window = new Form { Title = title, ClientSize = size, Content = panel };
-                bool redock = false;
-                window.Closing += (_, _) =>
-                {
-                    if (designerClosing || !ReferenceEquals(window.Content, panel)) return;
-                    pendingPaneTransfers.Add(dock);
-                    window.Content = null;
-                    redock = true;
-                };
-                window.Closed += (_, _) =>
-                {
-                    if (!redock) return;
-                    redock = false;
-                    Application.Instance.AsyncInvoke(() =>
-                    {
-                        pendingPaneTransfers.Remove(dock);
-                        if (designerClosing || IsDisposed || dock.IsDisposed) return;
-                        dock.Content = panel;
-                        dock.Visible = true;
-                    });
-                };
-                return window;
-            });
-        });
-    }
 
     private static bool MatchesCategory(Component item, string category)
     {

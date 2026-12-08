@@ -183,7 +183,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
         var components = new StackLayout { Spacing = 2, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         foreach (var button in buttons) components.Items.Add(button);
         string category = "Everything";
-        var categoryTitle = new Label { Text = "Components", Font = SystemFonts.Bold(13) };
+        var categoryTitle = "Components";
         void FilterComponents()
         {
             for (int i = 0; i < ordered.Length; i++)
@@ -195,39 +195,34 @@ internal sealed partial class NetworkTopologyDesigner : Form
                         || item.Description.Contains(query, StringComparison.OrdinalIgnoreCase));
             }
         }
+        var palette = new StackLayout { Spacing = 4, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var palettePane = RegisterPane("Components", palette, new Size(300, 620));
+        var paletteGrip = PaneGrip(palettePane, () => categoryTitle);
         Button Category(string glyph, string group) => ToolButton(glyph, group, () =>
         {
             category = group;
-            categoryTitle.Text = group == "Everything" ? "Components" : group;
+            categoryTitle = group == "Everything" ? "Components" : group;
+            paletteGrip.Invalidate();
             FilterComponents();
         });
         filter.TextChanged += (_, _) => FilterComponents();
-        var palette = new StackLayout { Spacing = 4, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        var paletteDock = new Panel { Width = 250 };
-        var detachPalette = Button("Undock", () => TogglePane(paletteDock, palette, "Components", new Size(300, 620)));
         cableToolButton = ToolButton("↝", "Enter Cable mode", CableTool);
         var componentTools = new TableLayout
         {
             Spacing = new Size(2, 2),
             Rows =
             {
-                new TableRow(ToolButton("⠿", "Float categories", detachPalette.PerformClick),
-                    Category("◉", "Routers"), Category("⇄", "Switches"), Category("▣", "Endpoints"),
+                new TableRow(Category("◉", "Routers"), Category("⇄", "Switches"), Category("▣", "Endpoints"),
                     Category("⬡", "Security"), Category("☷", "Everything"), cableToolButton),
                 new TableRow(ToolButton("✕", "Delete objects", ToggleDeleteTool), null)
             }
         };
-        palette.Items.Add(new StackLayout
-        {
-            Orientation = Orientation.Horizontal,
-            Items = { new StackLayoutItem(categoryTitle, true), detachPalette }
-        });
+        palette.Items.Add(paletteGrip);
         palette.Items.Add(componentTools);
         palette.Items.Add(drawing);
         palette.Items.Add(filter);
         palette.Items.Add(new StackLayoutItem(PaneScroller(components), true));
         palette.Items.Add(name);
-        paletteDock.Content = palette;
         var cableOptions = new StackLayout
         {
             Spacing = 4, HorizontalContentAlignment = HorizontalAlignment.Stretch, Visible = false,
@@ -238,32 +233,30 @@ internal sealed partial class NetworkTopologyDesigner : Form
             Orientation = Orientation.Horizontal, Spacing = 6,
             Items = { new StackLayoutItem(null, true), save, cancel }
         };
-        var inspectorDock = new Panel { Width = 300 };
-        var inspector = new StackLayout { Spacing = 5, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        inspector.Items.Add(Button("Undock", () => TogglePane(inspectorDock, inspector, "Topology Summary and IP Map", new Size(360, 660))));
-        inspector.Items.Add(HeaderPanel("Topology Summary"));
-        inspector.Items.Add(counts);
-        inspector.Items.Add(new StackLayoutItem(PaneScroller(summary), true));
-        inspector.Items.Add(cableOptions);
-        inspector.Items.Add(HeaderPanel("IP Map"));
-        inspector.Items.Add(family);
-        inspector.Items.Add(BuildIpLegend());
-        inspector.Items.Add(new StackLayoutItem(PaneScroller(ipMap), true));
-        inspectorDock.Content = inspector;
+        var summaryPanel = new StackLayout { Spacing = 5, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var summaryPane = RegisterPane("Topology Summary", summaryPanel, new Size(360, 450));
+        summaryPanel.Items.Add(PaneGrip(summaryPane));
+        summaryPanel.Items.Add(counts);
+        summaryPanel.Items.Add(new StackLayoutItem(PaneScroller(summary), true));
+        summaryPanel.Items.Add(cableOptions);
+
+        var ipPanel = new StackLayout { Spacing = 5, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var ipPane = RegisterPane("IP Map", ipPanel, new Size(360, 420));
+        ipPanel.Items.Add(PaneGrip(ipPane));
+        ipPanel.Items.Add(family);
+        ipPanel.Items.Add(BuildIpLegend());
+        ipPanel.Items.Add(new StackLayoutItem(PaneScroller(ipMap), true));
+
         cableInspector = cableOptions;
         canvasViewport.Content = canvas;
         canvasViewport.SizeChanged += (_, _) => { if (fitCanvas) ApplyCanvasZoom(); };
-        var panes = new StackLayout
-        {
-            Orientation = Orientation.Horizontal, Spacing = 5, VerticalContentAlignment = VerticalAlignment.Stretch,
-            Items = { paletteDock, new StackLayoutItem(canvasViewport, true), inspectorDock }
-        };
+        var panes = CreateDockLayout(palettePane, summaryPane, ipPane);
         Content = new StackLayout
         {
             Padding = 8, Spacing = 5, HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Items = { menu, toolbar, new StackLayoutItem(panes, true), toolStatus, footer }
         };
-        StyleDesigner(menu, toolbar, palette, inspector);
+        StyleDesigner(menu, toolbar, palette, summaryPanel, ipPanel);
         ConfigureLayoutHistory();
         RefreshTopology();
         RestoreCanvasNavigation();
@@ -293,16 +286,9 @@ internal sealed partial class NetworkTopologyDesigner : Form
 
     private JsonObject[] Devices => working["Devices"]!.AsArray().OfType<JsonObject>().ToArray();
     private JsonObject[] Links => working["Links"]!.AsArray().OfType<JsonObject>().ToArray();
-    private static Panel HeaderPanel(string text) => new()
-    {
-        BackgroundColor = Colors.Transparent,
-        Padding = new Padding(6, 4),
-        Content = new Label { Text = text, Font = SystemFonts.Bold(13) }
-    };
-
     private static Gtk.CssProvider? designerCss;
 
-    private static void StyleDesigner(Control menu, Control toolbar, Control palette, Control inspector)
+    private static void StyleDesigner(Control menu, Control toolbar, params Control[] panes)
     {
         static void Class(Control control, string name)
         {
@@ -310,8 +296,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
         }
         Class(menu, "gamma-topology-menu");
         Class(toolbar, "gamma-topology-toolbar");
-        Class(palette, "gamma-topology-pane");
-        Class(inspector, "gamma-topology-pane");
+        foreach (var pane in panes) Class(pane, "gamma-topology-pane");
         if (designerCss != null) return;
         var css = designerCss = new Gtk.CssProvider();
         css.LoadFromData("""
