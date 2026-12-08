@@ -45,7 +45,7 @@ internal sealed partial class NetworkTopologyDesigner
     {
         if (!CaptureEnabled) return;
         if (Devices.Length > 0) EnsureLab();
-        ShowTool(AnalyzerTitle, CreateAnalyzer);
+        ShowTool(AnalyzerTitle, CreateAnalyzer, independent: true);
     });
 
     private Form CreateAnalyzer()

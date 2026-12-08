@@ -24,7 +24,7 @@ internal sealed partial class NetworkTopologyDesigner
     private static readonly Color DownColor = Color.FromArgb(178, 34, 34);
     private static readonly Color StpColor = Color.FromArgb(170, 85, 0);
 
-    private Form ShowTool(string key, Func<Form> create)
+    private Form ShowTool(string key, Func<Form> create, bool independent = false)
     {
         if (toolWindows.TryGetValue(key, out var existing))
         {
@@ -34,7 +34,8 @@ internal sealed partial class NetworkTopologyDesigner
             return existing;
         }
         var window = create();
-        window.Owner ??= this;
+        if (independent) GtkWindowControls.UseIndependentTitleBar(window);
+        else window.Owner ??= this;
         window.Closed += (_, _) => toolWindows.Remove(key);
         toolWindows.Add(key, window);
         window.Show();
@@ -110,6 +111,7 @@ internal sealed partial class NetworkTopologyDesigner
 
     private void ToggleDeleteTool()
     {
+        if (!CanEditEquipment()) return;
         if (chooseCable) return;
         bool enable = !deleteMode;
         SetTool(null, false);
@@ -119,6 +121,7 @@ internal sealed partial class NetworkTopologyDesigner
 
     private void DeleteCanvasItem(JsonObject item) => Edit(() =>
     {
+        if (!CanEditEquipment()) return;
         string? id = (string?)item["Id"];
         bool isDevice = working["Devices"]!.AsArray().Remove(item);
         bool isLink = working["Links"]!.AsArray().Remove(item);
@@ -136,7 +139,7 @@ internal sealed partial class NetworkTopologyDesigner
                 CloseConsoles();
                 ResetDesignerLab();
             }
-            else RemoveFromRunningTopology(isDevice ? id : null);
+            else RemoveFromRunningTopology(isDevice && id != null ? [id] : []);
             ClearLayoutHistory();
         }
         else
@@ -148,7 +151,7 @@ internal sealed partial class NetworkTopologyDesigner
         RefreshTopology();
     });
 
-    private static string ShortPort(string port) => port
+    internal static string ShortPort(string port) => port
         .Replace("TenGigabitEthernet", "Te", StringComparison.OrdinalIgnoreCase)
         .Replace("GigabitEthernet", "G", StringComparison.OrdinalIgnoreCase)
         .Replace("FastEthernet", "Fa", StringComparison.OrdinalIgnoreCase)

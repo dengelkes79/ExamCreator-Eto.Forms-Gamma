@@ -50,17 +50,139 @@ internal sealed partial class NetworkTopologyDesigner
         RefreshIpMap();
     }
 
-    private void ApplyTopologyAddition(JsonObject updated, string collectionName, JsonObject added)
+    private object ReadWorkingTopology() => authoring.GetMethod("Read", RuntimeMethods)!.Invoke(null, [working])!;
+
+    private void CopyTopologySelection() => Edit(() =>
+    {
+        if (chooseCable) return;
+        int count = CopyDeviceGroup(canvas.SelectedDeviceIds());
+        toolStatus.Text = count == 0 ? "Select devices to copy." : $"Copied {count} device(s).";
+    });
+
+    private int CopyDeviceGroup(HashSet<string> ids) =>
+        (int)CallRuntime("TopologyDesignerClipboard", "Copy", ReadWorkingTopology(),
+            ids, new HashSet<string>(), new HashSet<string>())!;
+
+    private void PasteTopologySelection() => Edit(() =>
+    {
+        if (chooseCable || !CanEditEquipment()) return;
+        var copy = CallRuntime("TopologyDesignerClipboard", "PreparePaste", ReadWorkingTopology());
+        if (copy == null)
+        {
+            toolStatus.Text = "Copy a topology selection first.";
+            return;
+        }
+
+        JsonObject[] Items(string name) =>
+            ((IEnumerable)copy.GetType().GetProperty(name, RuntimeMethods)!.GetValue(copy)!)
+            .Cast<object>().Select(item => JsonSerializer.SerializeToNode(item)!.AsObject()).ToArray();
+
+        var paste = new PasteEdit(Items("Devices"), Items("Links"), canvas.SelectedDeviceIds());
+        ApplyGroupPaste(paste);
+        undoLayouts.Push(paste);
+        redoLayouts.Clear();
+        previousLayout = CaptureLayout();
+        RefreshHistoryButtons();
+    });
+
+    private void ApplyGroupPaste(PasteEdit paste, (int Index, JsonObject Rule)[]? restoredRules = null)
+    {
+        var updated = working.DeepClone().AsObject();
+        foreach (var device in paste.Devices) updated["Devices"]!.AsArray().Add(device.DeepClone());
+        foreach (var link in paste.Links) updated["Links"]!.AsArray().Add(link.DeepClone());
+        if (restoredRules is { Length: > 0 })
+        {
+            updated["GradingRules"] ??= new JsonArray();
+            var rules = updated["GradingRules"]!.AsArray();
+            foreach (var (index, rule) in restoredRules)
+                rules.Insert(Math.Min(index, rules.Count), rule.DeepClone());
+        }
+        Call("Validate", updated.ToJsonString());
+        ApplyTopologyAdditions(updated, paste.Devices.Select(device => ("Devices", device))
+            .Concat(paste.Links.Select(link => ("Links", link))));
+        canvas.SelectDevices(paste.Devices.Select(device => (string)device["Id"]!).ToHashSet());
+        toolStatus.Text = $"Pasted {paste.Devices.Length} device(s) and {paste.Links.Length} cable(s).";
+    }
+
+    private void DeleteSelectedDevices(bool cut = false) => Edit(() =>
+    {
+        if (chooseCable || !CanEditEquipment()) return;
+        var ids = canvas.SelectedDeviceIds();
+        if (ids.Count == 0)
+        {
+            if (cut) toolStatus.Text = "Select devices to cut.";
+            return;
+        }
+        var devices = Devices.Where(device => ids.Contains((string)device["Id"]!))
+            .Select(device => device.DeepClone().AsObject()).ToArray();
+        var links = Links.Where(link => ids.Contains((string)link["FromId"]!) || ids.Contains((string)link["ToId"]!))
+            .Select(link => link.DeepClone().AsObject()).ToArray();
+        var rules = (working["GradingRules"] as JsonArray ?? new JsonArray())
+            .Select((rule, index) => (rule, index))
+            .Where(item => (string?)item.rule?["DeviceId"] is { } id && ids.Contains(id))
+            .Select(item => (item.index, item.rule!.DeepClone().AsObject())).ToArray();
+        var group = new PasteEdit(devices, links, ids);
+        if (cut && CopyDeviceGroup(ids) == 0) return;
+        RemoveDeviceGroup(group);
+        if (cut) toolStatus.Text = $"Cut {devices.Length} device(s).";
+        undoLayouts.Push(new DeleteEdit(group, rules));
+        redoLayouts.Clear();
+        previousLayout = CaptureLayout();
+        RefreshHistoryButtons();
+    });
+
+    private void RestoreDeletedDevices(DeleteEdit deletion)
+    {
+        ApplyGroupPaste(deletion.Group, deletion.Rules);
+        toolStatus.Text = "Restored deleted devices and cables.";
+    }
+
+    private void UndoGroupPaste(PasteEdit paste)
+    {
+        RemoveDeviceGroup(paste);
+        canvas.SelectDevices(paste.PreviousSelection);
+        toolStatus.Text = "Undid group paste.";
+    }
+
+    private void RemoveDeviceGroup(PasteEdit group)
+    {
+        var ids = group.Devices.Select(device => (string)device["Id"]!).ToHashSet();
+        var updated = working.DeepClone().AsObject();
+        void Remove(string key, Func<JsonNode, bool> matches)
+        {
+            if (updated[key] is not JsonArray entries) return;
+            for (int i = entries.Count - 1; i >= 0; i--)
+                if (entries[i] is { } entry && matches(entry)) entries.RemoveAt(i);
+        }
+
+        Remove("Links", link => ids.Contains((string)link["FromId"]!) || ids.Contains((string)link["ToId"]!));
+        Remove("Devices", device => ids.Contains((string)device["Id"]!));
+        Remove("GradingRules", rule => (string?)rule["DeviceId"] is { } id && ids.Contains(id));
+        Call("Validate", updated.ToJsonString());
+        working = updated;
+        RemoveFromRunningTopology(ids);
+        RefreshTopology();
+        toolStatus.Text = $"Deleted {group.Devices.Length} device(s).";
+    }
+
+    private void ApplyTopologyAddition(JsonObject updated, string collectionName, JsonObject added) =>
+        ApplyTopologyAdditions(updated, [(collectionName, added)]);
+
+    private void ApplyTopologyAdditions(JsonObject updated, IEnumerable<(string Collection, JsonObject Item)> additions)
     {
         if (RuntimeTopology is { } topology)
         {
-            // Preserve the live topology and engine instances that own device and capture state.
-            var collection = (IList)topology.GetType().GetProperty(collectionName, RuntimeMethods)!.GetValue(topology)!;
-            var itemType = collection.GetType().GenericTypeArguments[0];
-            var item = JsonSerializer.Deserialize(added.ToJsonString(), itemType)!;
-            if (collectionName == "Devices")
-                CallRuntime("TopologyDevicePower", "Off", item, null!);
-            collection.Add(item);
+            // Prepare the copies before changing the live topology or its engine state.
+            var prepared = new List<(IList Collection, object Item)>();
+            foreach (var (name, added) in additions)
+            {
+                var collection = (IList)topology.GetType().GetProperty(name, RuntimeMethods)!.GetValue(topology)!;
+                var itemType = collection.GetType().GenericTypeArguments[0];
+                var item = JsonSerializer.Deserialize(added.ToJsonString(), itemType)!;
+                if (name == "Devices") CallRuntime("TopologyDevicePower", "Off", item, null!);
+                prepared.Add((collection, item));
+            }
+            foreach (var (collection, item) in prepared) collection.Add(item);
         }
         working = updated;
         if (lab == null) EnsureLab();
@@ -68,10 +190,11 @@ internal sealed partial class NetworkTopologyDesigner
         RefreshTopology();
     }
 
-    private void RemoveFromRunningTopology(string? deviceId)
+    private void RemoveFromRunningTopology(IEnumerable<string> deviceIds)
     {
         if (lab == null || RuntimeTopology is not { } topology) return;
-        if (deviceId != null && consoleWindows.GetValueOrDefault(deviceId) is { } console) console.Close();
+        foreach (string deviceId in deviceIds)
+            if (consoleWindows.GetValueOrDefault(deviceId) is { } console) console.Close();
         void RemoveMissing(string collectionName, JsonObject[] remaining)
         {
             var ids = remaining.Select(item => (string?)item["Id"]).ToHashSet();
@@ -84,10 +207,10 @@ internal sealed partial class NetworkTopologyDesigner
             }
         }
 
-        if (deviceId != null) RunLab("SetPower", deviceId, false);
+        foreach (string deviceId in deviceIds) RunLab("SetPower", deviceId, false);
         RemoveMissing("Links", Links);
         RemoveMissing("Devices", Devices);
-        if (deviceId != null)
+        foreach (string deviceId in deviceIds)
         {
             foreach (string cache in new[] { "routers", "hosts", "pendingBoots" })
                 ((IDictionary)lab.GetType().GetField(cache, RuntimeMethods)!.GetValue(lab)!).Remove(deviceId);
@@ -287,9 +410,10 @@ internal sealed partial class NetworkTopologyDesigner
             if (consoles.Length == 0) return;
             if (GtkDeviceSettings.HasDeviceWindow((string?)consoles[0]["Kind"]))
             {
-                var host = new GtkDeviceSettings(id, RunLab, () => SaveHostConfiguration(id), () => lab, SaveDeviceConfiguration) { Owner = this };
+                var host = new GtkDeviceSettings(id, RunLab, () => SaveHostConfiguration(id), () => lab, SaveDeviceConfiguration);
                 host.Closed += (_, _) => consoleWindows.Remove(id);
                 consoleWindows.Add(id, host);
+                GtkWindowControls.UseIndependentTitleBar(host);
                 DeferDeviceWindowClose(host);
                 host.Show();
                 return;
@@ -323,6 +447,7 @@ internal sealed partial class NetworkTopologyDesigner
                 };
                 consoleWindows.Add(id, router);
                 consoleListeners.Add((id, terminal));
+                GtkWindowControls.UseIndependentTitleBar(router);
                 DeferDeviceWindowClose(router);
                 router.Show();
                 return;
@@ -435,7 +560,7 @@ internal sealed partial class NetworkTopologyDesigner
 
     private void StartShape(string kind)
     {
-        if (chooseCable) return;
+        if (chooseCable || !CanEditEquipment()) return;
         SetTool(null, false);
         canvas.ShapeTool = kind;
         toolStatus.Text = "Drag on the canvas to draw a " + kind.ToLowerInvariant() + ".";
@@ -468,7 +593,7 @@ internal sealed partial class NetworkTopologyDesigner
         var size = new NumericStepper { MinValue = 8, MaxValue = 72, Value = (double?)existing?["FontSize"] ?? 16 };
         var apply = Button(existing == null ? "Insert" : "Apply", () =>
         {
-            if (string.IsNullOrWhiteSpace(input.Text)) return;
+            if (!CanEditEquipment() || string.IsNullOrWhiteSpace(input.Text)) return;
             if (existing != null && !(working["CanvasLabels"] as JsonArray ?? new JsonArray()).Contains(existing))
             {
                 form.Close();

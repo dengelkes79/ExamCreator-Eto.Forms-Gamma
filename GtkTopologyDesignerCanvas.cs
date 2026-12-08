@@ -15,6 +15,39 @@ internal sealed class TopologyDesignerCanvas : Drawable
     private readonly Color accent = Color.FromArgb(38, 111, 171);
     private readonly Font deviceFont = new(SystemFont.Bold, 12);
     private readonly Font powerBadgeFont = new(SystemFont.Bold, 9);
+    private readonly Font interfaceFont = new(SystemFont.Default, 10);
+    private sealed record InterfaceLabel(JsonObject Link, string End, string Text, RectangleF Bounds);
+    private (InterfaceLabel Label, PointF Pointer, PointF Offset)? interfaceDrag;
+    internal bool ShowDeviceNames { get; set; } = true;
+    internal bool ShowCliHostnames { get; set; } = true;
+    internal bool ShowLinkIndicators { get; set; } = true;
+    internal bool ShowCableTypeLabels { get; set; }
+    internal bool InterfaceLabelsVisible { get; private set; }
+    private bool interfaceLabelsOnHover;
+    private JsonObject? hoveredCable;
+    internal static readonly string[] InterfaceOffsetKeys = ["FromOffsetX", "FromOffsetY", "ToOffsetX", "ToOffsetY"];
+
+    internal void ShowInterfaceLabels(bool visible)
+    {
+        InterfaceLabelsVisible = visible;
+        if (!visible) interfaceDrag = null;
+        Invalidate();
+    }
+
+    internal void ShowInterfaceLabelsOnHover(bool enabled)
+    {
+        interfaceLabelsOnHover = enabled;
+        hoveredCable = null;
+        Invalidate();
+    }
+
+    private void SetHoveredCable(JsonObject? link)
+    {
+        if (ReferenceEquals(hoveredCable, link)) return;
+        hoveredCable = link;
+        Invalidate();
+    }
+
     private readonly Color selectedColor = Color.FromArgb(222, 237, 249);
     private JsonObject[] devices = [];
     private JsonObject[] links = [];
@@ -25,8 +58,12 @@ internal sealed class TopologyDesignerCanvas : Drawable
     private PointF shapeEnd;
     internal event Action<string, PointF, PointF>? ShapePlaced;
     private JsonObject? selected;
-    private PointF? dragOffset;
+    private readonly HashSet<JsonObject> selectedDevices = new();
+    private (JsonObject Device, PointF Position)[] dragOrigins = [];
+    private PointF? boxStart;
+    private PointF boxEnd;
     private PointF? pressedAt;
+    private PointF dragAnchor;
     private bool dragged;
     private RectangleF world = new(0, 0, 1000, 650);
 
@@ -36,6 +73,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
     internal event Action<string>? DeviceClicked;
     internal event Action<string>? DeviceActivated;
     internal event Action<string, PointF>? DeviceContextRequested;
+    internal event Action<string, PointF>? LinkContextRequested;
     internal event Action<PointF>? CanvasClicked;
     internal bool CableMode { get; set; }
     private string? cablePreviewSource;
@@ -45,6 +83,15 @@ internal sealed class TopologyDesignerCanvas : Drawable
     internal event Action<JsonObject>? DeleteItem;
     internal event Action<JsonObject>? EditLabel;
     internal bool ReadOnly { get; set; }
+    internal bool EquipmentLocked { get; set; }
+    internal bool ShowGrid { get; set; }
+    internal bool SnapToGrid { get; set; }
+    private const float GridSpacing = 20;
+
+    internal PointF SnapPosition(PointF point) => SnapToGrid
+        ? new PointF(Snap(point.X), Snap(point.Y)) : point;
+
+    private static float Snap(float coordinate) => MathF.Round(coordinate / GridSpacing) * GridSpacing;
     internal IReadOnlyDictionary<string, bool>? LinkStates { get; private set; }
     internal IReadOnlyDictionary<string, string> PowerStates { get; private set; } = new Dictionary<string, string>();
     private IReadOnlyDictionary<string, string?> hostnames = new Dictionary<string, string?>();
@@ -116,6 +163,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
         if (disposing)
         {
             foreach (var icon in icons.Values) icon.Dispose();
+            interfaceFont.Dispose();
             deviceFont.Dispose();
             powerBadgeFont.Dispose();
         }
@@ -127,7 +175,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
         Paint += (_, e) =>
         {
             if (paintFailed) return;
-            try { DrawTopology(e.Graphics); }
+            try { DrawTopology(e.Graphics, e.ClipRectangle); }
             catch (Exception error)
             {
                 paintFailed = true;
@@ -142,7 +190,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
                 new[] { new Gtk.TargetEntry("UTF8_STRING", (Gtk.TargetFlags)0, 0) }, Gdk.DragAction.Copy);
             native.DragDataReceived += (_, e) =>
             {
-                if (ReadOnly || DraggedComponent is not { } kind || e.SelectionData.Text != kind) return;
+                if (ReadOnly || EquipmentLocked || DraggedComponent is not { } kind || e.SelectionData.Text != kind) return;
                 ComponentDropped?.Invoke(kind, ToWorld(new PointF(e.X, e.Y)));
             };
         }
@@ -157,8 +205,15 @@ internal sealed class TopologyDesignerCanvas : Drawable
                 DeviceContextRequested.Invoke(id, e.Location);
                 return;
             }
+            if (!ReadOnly && !CableMode && e.Buttons == MouseButtons.Alternate && HitLink(e.Location) is { } cable)
+            {
+                e.Handled = true;
+                LinkContextRequested?.Invoke((string)cable["Id"]!, e.Location);
+                return;
+            }
             if (!e.Buttons.HasFlag(MouseButtons.Primary)) return;
             PointF position = ToWorld(e.Location);
+            interfaceDrag = null;
             pressedAt = null;
             dragged = false;
             if (ShapeTool != null)
@@ -179,8 +234,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
             }
             if (DeleteMode)
             {
-                var item = HitLabel(e.Location) ?? HitDevice(e.Location) ?? links.Reverse().FirstOrDefault(link =>
-                    TryLinkPoints(link, out var from, out var to) && NearLine(e.Location, from, to))
+                var item = HitLabel(e.Location) ?? HitDevice(e.Location) ?? HitLink(e.Location)
                     ?? Shapes.Reverse().FirstOrDefault(shape =>
                     {
                         var a = ToScreen(ShapePoint(shape, "1"));
@@ -192,23 +246,46 @@ internal sealed class TopologyDesignerCanvas : Drawable
                 if (item != null) DeleteItem?.Invoke(item);
                 return;
             }
-            selected = HitDevice(e.Location);
-            dragOffset = null;
-            if (selected != null)
+            if (!ReadOnly && !EquipmentLocked && !CableMode && !LabelMode &&
+                HitInterfaceLabel(e.Location) is { } endpointLabel)
             {
-                var center = DevicePosition(selected);
-                dragOffset = new PointF(position.X - center.X, position.Y - center.Y);
-                if (CableMode)
-                    DeviceClicked?.Invoke((string)selected["Id"]!);
+                interfaceDrag = (endpointLabel, position, InterfaceOffset(endpointLabel.Link, endpointLabel.End));
+                e.Handled = true;
+                return;
+            }
+            var hit = HitDevice(e.Location);
+            dragOrigins = [];
+            boxStart = null;
+            if (hit == null ? !e.Modifiers.HasFlag(Keys.Shift) || CableMode || LabelMode :
+                CableMode || !selectedDevices.Contains(hit))
+            {
+                selectedDevices.Clear();
+                if (hit != null) selectedDevices.Add(hit);
+            }
+            selected = hit;
+            if (hit != null)
+            {
+                if (CableMode) DeviceClicked?.Invoke((string)hit["Id"]!);
                 else
+                {
                     pressedAt = e.Location;
+                    dragAnchor = DevicePosition(hit);
+                    dragOrigins = selectedDevices.Select(device => (device, DevicePosition(device))).ToArray();
+                }
+            }
+            else if (!CableMode)
+            {
+                if (LabelMode) CanvasClicked?.Invoke(position);
+                else if (!ReadOnly) boxStart = boxEnd = e.Location;
             }
             SelectionChanged?.Invoke();
-            if (selected == null && !CableMode) CanvasClicked?.Invoke(position);
             Invalidate();
         };
+        MouseLeave += (_, _) => SetHoveredCable(null);
         MouseMove += (_, e) =>
         {
+            if (interfaceLabelsOnHover && !InterfaceLabelsVisible && !e.Buttons.HasFlag(MouseButtons.Primary))
+                SetHoveredCable(CableMode || DeleteMode || HitDevice(e.Location) != null ? null : HitLink(e.Location));
             if (cablePreviewSource != null)
             {
                 cablePreviewPointer = e.Location;
@@ -220,23 +297,48 @@ internal sealed class TopologyDesignerCanvas : Drawable
                 Invalidate();
                 return;
             }
-            if (!e.Buttons.HasFlag(MouseButtons.Primary))
+            if (!e.Buttons.HasFlag(MouseButtons.Primary)) return;
+            if (interfaceDrag is { } labelDrag)
             {
-                dragOffset = null;
+                if (!EquipmentLocked)
+                {
+                    var pointer = ToWorld(e.Location);
+                    labelDrag.Label.Link[labelDrag.Label.End + "OffsetX"] = labelDrag.Offset.X + pointer.X - labelDrag.Pointer.X;
+                    labelDrag.Label.Link[labelDrag.Label.End + "OffsetY"] = labelDrag.Offset.Y + pointer.Y - labelDrag.Pointer.Y;
+                    Invalidate();
+                }
                 return;
             }
-            if (selected == null || dragOffset is not { } offset || pressedAt is not { } down) return;
+            if (boxStart.HasValue)
+            {
+                boxEnd = e.Location;
+                Invalidate();
+                return;
+            }
+            if (dragOrigins.Length == 0 || pressedAt is not { } down) return;
             if (!dragged && Math.Abs(e.Location.X - down.X) + Math.Abs(e.Location.Y - down.Y) < 5) return;
             dragged = true;
-            if (ReadOnly) return;
+            if (ReadOnly || EquipmentLocked) return;
             var position = ToWorld(e.Location);
-            SetLocation(selected, new PointF(
-                Math.Clamp(position.X - offset.X, world.Left, world.Right),
-                Math.Clamp(position.Y - offset.Y, world.Top, world.Bottom)));
+            var origin = ToWorld(down);
+            float dx = SnapDelta(position.X - origin.X, dragAnchor.X,
+                Math.Min(0, world.Left - dragOrigins.Min(item => item.Position.X)),
+                Math.Max(0, world.Right - dragOrigins.Max(item => item.Position.X)));
+            float dy = SnapDelta(position.Y - origin.Y, dragAnchor.Y,
+                Math.Min(0, world.Top - dragOrigins.Min(item => item.Position.Y)),
+                Math.Max(0, world.Bottom - dragOrigins.Max(item => item.Position.Y)));
+            foreach (var (device, start) in dragOrigins)
+                SetLocation(device, new PointF(start.X + dx, start.Y + dy));
             Invalidate();
         };
-        MouseUp += (_, _) =>
+        MouseUp += (_, e) =>
         {
+            if (interfaceDrag.HasValue)
+            {
+                interfaceDrag = null;
+                e.Handled = true;
+                return;
+            }
             if (ShapeTool is { } kind && shapeStart is { } first)
             {
                 shapeStart = null;
@@ -244,13 +346,41 @@ internal sealed class TopologyDesignerCanvas : Drawable
                 Invalidate();
                 return;
             }
-            bool activate = pressedAt.HasValue && !dragged && SelectedDeviceId != null;
-            dragOffset = null;
+            if (boxStart is { } corner)
+            {
+                boxEnd = e.Location;
+                var rectangle = SelectionBox(corner, boxEnd);
+                boxStart = null;
+                if (rectangle.Width >= 5 || rectangle.Height >= 5)
+                    foreach (var device in devices)
+                    {
+                        var center = ToScreen(DevicePosition(device));
+                        if (rectangle.Intersects(new RectangleF(center.X - 27 * SymbolZoom, center.Y - 22 * SymbolZoom, 54 * SymbolZoom, 44 * SymbolZoom)))
+                            selectedDevices.Add(device);
+                    }
+                selected = devices.FirstOrDefault(selectedDevices.Contains);
+                SelectionChanged?.Invoke();
+                Invalidate();
+                return;
+            }
+            bool activate = pressedAt.HasValue && !dragged && selectedDevices.Count == 1;
+            dragOrigins = [];
             pressedAt = null;
             if (activate && SelectedDeviceId is { } id) DeviceActivated?.Invoke(id);
         };
         SizeChanged += (_, _) => Invalidate();
     }
+
+    private float SnapDelta(float delta, float anchor, float minimum, float maximum)
+    {
+        if (!SnapToGrid) return Math.Clamp(delta, minimum, maximum);
+        float first = MathF.Ceiling((anchor + minimum) / GridSpacing) * GridSpacing;
+        float last = MathF.Floor((anchor + maximum) / GridSpacing) * GridSpacing;
+        return first <= last ? Math.Clamp(Snap(anchor + delta), first, last) - anchor : 0;
+    }
+
+    private static RectangleF SelectionBox(PointF a, PointF b) =>
+        new(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
 
     internal void SetCablePreviewSource(string? id)
     {
@@ -268,19 +398,33 @@ internal sealed class TopologyDesignerCanvas : Drawable
     internal void SetTopology(JsonObject[] nodes, JsonObject[] cables)
     {
         string? selectedId = SelectedDeviceId;
+        var selectedIds = selectedDevices.Select(node => (string?)node["Id"]).ToHashSet();
         paintFailed = false;
         devices = nodes;
         links = cables;
+        if (hoveredCable != null && !links.Contains(hoveredCable)) hoveredCable = null;
+        interfaceDrag = null;
+        selectedDevices.Clear();
+        foreach (var node in nodes.Where(node => selectedIds.Contains((string?)node["Id"]))) selectedDevices.Add(node);
         selected = devices.FirstOrDefault(node => selectedId != null && (string?)node["Id"] == selectedId);
         Invalidate();
     }
 
-    internal void SelectDevice(string id)
+    internal HashSet<string> SelectedDeviceIds() =>
+        selectedDevices.Select(device => (string)device["Id"]!).ToHashSet();
+
+    internal void SelectDevices(HashSet<string> ids)
     {
-        selected = devices.FirstOrDefault(device => (string?)device["Id"] == id);
+        selectedDevices.Clear();
+        foreach (var device in devices.Where(device => ids.Contains((string)device["Id"]!)))
+            selectedDevices.Add(device);
+        selected = devices.FirstOrDefault(selectedDevices.Contains);
         SelectionChanged?.Invoke();
         Invalidate();
     }
+
+    internal void SelectDevice(string id) => SelectDevices(new HashSet<string> { id });
+
 
     internal void Fit()
     {
@@ -302,7 +446,19 @@ internal sealed class TopologyDesignerCanvas : Drawable
     }
 
     private static PointF DevicePosition(JsonObject device) => new((float?)device["X"] ?? 0, (float?)device["Y"] ?? 0);
-    private float Scale => Math.Max(.05f, Math.Min((Width - 36f) / world.Width, (Height - 36f) / world.Height));
+    internal float FitZoom(Size viewport) =>
+        Math.Max(.05f, Math.Min((viewport.Width - 36f) / world.Width, (viewport.Height - 36f) / world.Height));
+
+    private float? navigationZoom;
+    internal void SetNavigationZoom(float zoom)
+    {
+        navigationZoom = zoom;
+        MinimumSize = new Size((int)Math.Ceiling(world.Width * zoom + 36), (int)Math.Ceiling(world.Height * zoom + 36));
+        Invalidate();
+    }
+
+    private float SymbolZoom => navigationZoom ?? 1;
+    private float Scale => navigationZoom ?? FitZoom(Size);
     private PointF Offset => new((Width - world.Width * Scale) / 2, (Height - world.Height * Scale) / 2);
     private PointF ToScreen(PointF point) =>
         new((point.X - world.X) * Scale + Offset.X, (point.Y - world.Y) * Scale + Offset.Y);
@@ -312,7 +468,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
     private JsonObject? HitDevice(PointF point) => devices.Reverse().FirstOrDefault(device =>
     {
         var center = ToScreen(DevicePosition(device));
-        return Math.Abs(center.X - point.X) < 31 && Math.Abs(center.Y - point.Y) < 27;
+        return Math.Abs(center.X - point.X) < 31 * SymbolZoom && Math.Abs(center.Y - point.Y) < 27 * SymbolZoom;
     });
 
     private JsonObject? HitLabel(PointF point) => TextLabels.Reverse().FirstOrDefault(label =>
@@ -325,8 +481,8 @@ internal sealed class TopologyDesignerCanvas : Drawable
             point.Y >= origin.Y && point.Y <= origin.Y + lines.Length * font.LineHeight;
     });
 
-    private Font LabelFont(JsonObject label) =>
-        new(SystemFont.Default, Math.Clamp(((float?)label["FontSize"] ?? 16) * Scale, 8, 72));
+    private Font LabelFont(JsonObject label, float drawingScale = 1) =>
+        new(SystemFont.Default, Math.Clamp(((float?)label["FontSize"] ?? 16) * Scale, 8, 72) / drawingScale);
 
     private static string[] LabelLines(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
     private static PointF ShapePoint(JsonObject shape, string suffix) =>
@@ -340,6 +496,41 @@ internal sealed class TopologyDesignerCanvas : Drawable
         to = right == null ? default : ToScreen(DevicePosition(right));
         return left != null && right != null;
     }
+
+    private static PointF InterfaceOffset(JsonObject link, string end) =>
+        new((float?)link[end + "OffsetX"] ?? 0, (float?)link[end + "OffsetY"] ?? 0);
+
+    private IEnumerable<InterfaceLabel> InterfaceLabels()
+    {
+        if (!InterfaceLabelsVisible && (!interfaceLabelsOnHover || hoveredCable == null)) yield break;
+        foreach (var link in links)
+        {
+            if (!InterfaceLabelsVisible && !ReferenceEquals(link, hoveredCable)) continue;
+            if (!TryLinkPoints(link, out var from, out var to)) continue;
+            for (int side = 0; side < 2; side++)
+            {
+                string end = side == 0 ? "From" : "To";
+                string port = (string?)link[end + "Interface"] ?? "";
+                if (port.Length == 0) continue;
+                string text = NetworkTopologyDesigner.ShortPort(port);
+                if (port.StartsWith("Serial", StringComparison.OrdinalIgnoreCase) && (bool?)link["SerialDceAtFrom"] is { } dce)
+                    text += dce == (side == 0) ? " (DCE)" : " (DTE)";
+                float fraction = side == 0 ? .26f : .74f;
+                var offset = InterfaceOffset(link, end);
+                var size = interfaceFont.MeasureString(text);
+                yield return new InterfaceLabel(link, end, text, new RectangleF(
+                    from.X + (to.X - from.X) * fraction + offset.X * Scale,
+                    from.Y + (to.Y - from.Y) * fraction - 19 * SymbolZoom + offset.Y * Scale,
+                    (size.Width + 6) * SymbolZoom, (size.Height + 2) * SymbolZoom));
+            }
+        }
+    }
+
+    private InterfaceLabel? HitInterfaceLabel(PointF point) =>
+        InterfaceLabels().LastOrDefault(label => label.Bounds.Contains(point));
+
+    private JsonObject? HitLink(PointF point) => links.Reverse().FirstOrDefault(link =>
+        TryLinkPoints(link, out var from, out var to) && NearLine(point, from, to));
 
     private static bool NearLine(PointF point, PointF a, PointF b)
     {
@@ -358,8 +549,24 @@ internal sealed class TopologyDesignerCanvas : Drawable
         else g.DrawRectangle(stroke, bounds);
     }
 
-    private void DrawTopology(Graphics g)
+    private void DrawTopology(Graphics g, RectangleF clip)
     {
+        if (ShowGrid)
+        {
+            var first = ToWorld(new PointF(clip.Left, clip.Top));
+            var last = ToWorld(new PointF(clip.Right, clip.Bottom));
+            using var grid = new Pen(Color.FromArgb(188, 195, 201));
+            for (float x = MathF.Ceiling(first.X / GridSpacing) * GridSpacing; x <= last.X; x += GridSpacing)
+            {
+                float column = ToScreen(new PointF(x, 0)).X;
+                g.DrawLine(grid, column, clip.Top, column, clip.Bottom);
+            }
+            for (float y = MathF.Ceiling(first.Y / GridSpacing) * GridSpacing; y <= last.Y; y += GridSpacing)
+            {
+                float row = ToScreen(new PointF(0, y)).Y;
+                g.DrawLine(grid, clip.Left, row, clip.Right, row);
+            }
+        }
         using var border = new Pen(Color.FromArgb(123, 130, 139));
         g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
         if (devices.Length == 0 && Shapes.Length == 0 && TextLabels.Length == 0 && shapeStart == null)
@@ -367,30 +574,85 @@ internal sealed class TopologyDesignerCanvas : Drawable
             g.DrawText(SystemFonts.Default(), ink, 24, 24, "Drag a component here, or select it and click the canvas.");
             return;
         }
+        using (g.SaveTransformState())
+        {
+            g.ScaleTransform(SymbolZoom);
+            DrawContents(g, SymbolZoom);
+        }
+        using (g.SaveTransformState())
+        {
+            g.ScaleTransform(SymbolZoom);
+            foreach (var label in InterfaceLabels())
+            {
+                var bounds = new RectangleF(label.Bounds.X / SymbolZoom, label.Bounds.Y / SymbolZoom,
+                    label.Bounds.Width / SymbolZoom, label.Bounds.Height / SymbolZoom);
+                g.FillRectangle(Colors.WhiteSmoke, bounds);
+                g.DrawText(interfaceFont, ink, bounds.X + 3, bounds.Y + 1, label.Text);
+            }
+        }
+        if (boxStart is { } corner)
+        {
+            var rectangle = SelectionBox(corner, boxEnd);
+            g.FillRectangle(Color.FromArgb(38, 111, 171, 45), rectangle);
+            using var outline = new Pen(accent) { DashStyle = DashStyles.Dash };
+            g.DrawRectangle(outline, rectangle);
+        }
+    }
+
+    private IEnumerable<string> DeviceCaptions(JsonObject device)
+    {
+        if (ShowDeviceNames && (string?)device["Name"] is { Length: > 0 } name) yield return name;
+        if (ShowCliHostnames && DeviceHostname(device) is { Length: > 0 } hostname) yield return "CLI: " + hostname;
+    }
+
+    private string? CableCaption(JsonObject link)
+    {
+        string? caption = (string?)link["Label"];
+        if (string.IsNullOrWhiteSpace(caption))
+            caption = ((string?)link["FromInterface"])?.StartsWith("Serial", StringComparison.OrdinalIgnoreCase) == true
+                ? "Serial" : "Ethernet";
+        string type = caption.Trim();
+        bool isCableType = type.Equals("Ethernet", StringComparison.OrdinalIgnoreCase) ||
+            type.Equals("Serial", StringComparison.OrdinalIgnoreCase);
+        return isCableType && !ShowCableTypeLabels ? null : caption;
+    }
+
+    private Color? LinkIndicator(JsonObject link) =>
+        ShowLinkIndicators && LinkStates?.TryGetValue((string?)link["Id"] ?? "", out bool up) == true
+            ? up ? Color.FromArgb(39, 145, 75) : Color.FromArgb(194, 63, 57)
+            : null;
+
+    private void DrawContents(Graphics g, float zoom)
+    {
+        PointF PaintPoint(PointF position)
+        {
+            var screen = ToScreen(position);
+            return new PointF(screen.X / zoom, screen.Y / zoom);
+        }
+
         foreach (var shape in Shapes)
         {
             PointF first = new((float?)shape["X1"] ?? 0, (float?)shape["Y1"] ?? 0);
             PointF last = new((float?)shape["X2"] ?? 0, (float?)shape["Y2"] ?? 0);
-            DrawShape(g, (string?)shape["Kind"] ?? "Rectangle", ToScreen(first), ToScreen(last));
+            DrawShape(g, (string?)shape["Kind"] ?? "Rectangle", PaintPoint(first), PaintPoint(last));
         }
         if (ShapeTool is { } drawing && shapeStart is { } start)
-            DrawShape(g, drawing, ToScreen(start), ToScreen(shapeEnd));
-        var positions = devices.ToDictionary(device => (string)device["Id"]!, device => ToScreen(DevicePosition(device)));
+            DrawShape(g, drawing, PaintPoint(start), PaintPoint(shapeEnd));
+        var positions = devices.ToDictionary(device => (string)device["Id"]!, device => PaintPoint(DevicePosition(device)));
         if (cablePreviewSource is { } source && cablePreviewPointer is { } pointer && positions.TryGetValue(source, out var origin))
         {
             using var preview = new Pen(accent, 1.5f) { DashStyle = DashStyles.Dash };
-            g.DrawLine(preview, origin, pointer);
+            g.DrawLine(preview, origin, new PointF(pointer.X / zoom, pointer.Y / zoom));
         }
         foreach (var link in links)
         {
             if (!positions.TryGetValue((string)link["FromId"]!, out var from) ||
                 !positions.TryGetValue((string)link["ToId"]!, out var to)) continue;
             using var cable = new Pen(ink, 3);
-            var caption = (string?)link["Label"];
-            if (!string.IsNullOrWhiteSpace(caption) && caption is not ("Ethernet" or "Serial"))
+            if (CableCaption(link) is { } caption)
             {
-                float x = (from.X + to.X) / 2 + ((float?)link["LabelOffsetX"] ?? 0) * Scale;
-                float y = (from.Y + to.Y) / 2 + ((float?)link["LabelOffsetY"] ?? 0) * Scale;
+                float x = (from.X + to.X) / 2 + ((float?)link["LabelOffsetX"] ?? 0) * Scale / zoom;
+                float y = (from.Y + to.Y) / 2 + ((float?)link["LabelOffsetY"] ?? 0) * Scale / zoom;
                 using var captionFont = new Font(SystemFont.Default, 10);
                 foreach (var line in LabelLines(caption))
                 {
@@ -399,9 +661,8 @@ internal sealed class TopologyDesignerCanvas : Drawable
                 }
             }
             g.DrawLine(cable, from, to);
-            if (LinkStates?.TryGetValue((string?)link["Id"] ?? "", out bool up) == true)
+            if (LinkIndicator(link) is { } light)
             {
-                var light = up ? Color.FromArgb(39, 145, 75) : Color.FromArgb(194, 63, 57);
                 float distance = Math.Max(1, MathF.Sqrt(MathF.Pow(to.X - from.X, 2) + MathF.Pow(to.Y - from.Y, 2)));
                 foreach (float fraction in new[] { Math.Min(.4f, 29 / distance), Math.Max(.6f, 1 - 29 / distance) })
                 {
@@ -414,8 +675,8 @@ internal sealed class TopologyDesignerCanvas : Drawable
 
         foreach (var label in TextLabels)
         {
-            var point = ToScreen(DevicePosition(label));
-            using var font = LabelFont(label);
+            var point = PaintPoint(DevicePosition(label));
+            using var font = LabelFont(label, zoom);
             float y = point.Y;
             foreach (var line in LabelLines((string?)label["Text"] ?? ""))
             {
@@ -435,7 +696,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
                 var pair => pair.Item1
             };
             float x = point.X, y = point.Y;
-            if (ReferenceEquals(device, selected)) g.FillRectangle(selectedColor, x - 27, y - 22, 54, 44);
+            if (selectedDevices.Contains(device)) g.FillRectangle(selectedColor, x - 27, y - 22, 54, 44);
             if (ComponentIcon(kind) is { } image)
                 g.DrawImage(image, x - 26, y - 26, 52, 52);
             else
@@ -443,7 +704,6 @@ internal sealed class TopologyDesignerCanvas : Drawable
                 g.FillRectangle(accent, x - 17, y - 11, 34, 22);
                 g.DrawText(deviceFont, Colors.White, x - 5, y - 9, "?");
             }
-            string name = (string?)device["Name"] ?? "";
             if (PowerStates.TryGetValue((string)device["Id"]!, out string? power))
             {
                 var color = power switch
@@ -457,15 +717,13 @@ internal sealed class TopologyDesignerCanvas : Drawable
                 g.FillRectangle(color, left, top, size.Width + 12, size.Height + 3);
                 g.DrawText(powerBadgeFont, Colors.White, left + 6, top + 1, power);
             }
-            float labelX = x + ((float?)device["NameOffsetX"] ?? 0) * Scale;
-            float labelY = y + 23 + ((float?)device["NameOffsetY"] ?? 0) * Scale;
-            var nameSize = g.MeasureString(deviceFont, name);
-            g.DrawText(deviceFont, ink, labelX - nameSize.Width / 2, labelY, name);
-            if (DeviceHostname(device) is { Length: > 0 } hostname)
+            float labelX = x + ((float?)device["NameOffsetX"] ?? 0) * Scale / zoom;
+            float labelY = y + 23 + ((float?)device["NameOffsetY"] ?? 0) * Scale / zoom;
+            foreach (string caption in DeviceCaptions(device))
             {
-                string cliLabel = "CLI: " + hostname;
-                g.DrawText(deviceFont, ink, labelX - g.MeasureString(deviceFont, cliLabel).Width / 2,
-                    labelY + nameSize.Height, cliLabel);
+                var size = g.MeasureString(deviceFont, caption);
+                g.DrawText(deviceFont, ink, labelX - size.Width / 2, labelY, caption);
+                labelY += size.Height;
             }
         }
     }

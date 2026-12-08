@@ -43,13 +43,21 @@ public sealed partial class MainForm
             if (authoring == null) return;
             var editor = new NetworkTopologyDesigner(authoring, question["NetworkTopology"] as JsonObject)
             {
-                Owner = this,
                 AnalyzerExportId = current.NetworkAnalyzerExportId(question),
                 Title = ExamDocument.Value(question, "Name", "Network Lab") + " — Network Topology Designer"
             };
+            // A transient GTK window can lose minimize and maximize under GNOME.
+            // Keep the designer a toplevel and close it with the exam window.
+            GtkWindowControls.UseIndependentTitleBar(editor);
             topologyDesigners.Add(question, editor);
             editor.TopologySaved += SaveTopology;
-            editor.Closed += (_, _) => topologyDesigners.Remove(question);
+            void CloseDesigner(object? sender, EventArgs args) => editor.Close();
+            Closed += CloseDesigner;
+            editor.Closed += (_, _) =>
+            {
+                Closed -= CloseDesigner;
+                topologyDesigners.Remove(question);
+            };
             editor.Show();
 #endif
         }

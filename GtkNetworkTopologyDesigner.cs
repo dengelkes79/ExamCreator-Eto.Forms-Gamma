@@ -114,6 +114,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
         };
         canvas.DeviceActivated += id => { if (!insertLabel) OpenConsoles(id); };
         ConfigureDeviceContextMenu();
+        ConfigureConnectionContextMenu();
         canvas.CanvasClicked += PlaceLabel;
         canvas.EditLabel += label => ShowLabelEditor(new PointF((float?)label["X"] ?? 0, (float?)label["Y"] ?? 0), label);
         canvas.DeleteItem += DeleteCanvasItem;
@@ -141,8 +142,8 @@ internal sealed partial class NetworkTopologyDesigner : Form
                 }
             }
         };
-        undoLayout = ToolbarButton("", "Undo layout edit", "edit-undo", () => RestoreLayout(undoLayouts, redoLayouts));
-        redoLayout = ToolbarButton("", "Redo layout edit", "edit-redo", () => RestoreLayout(redoLayouts, undoLayouts));
+        undoLayout = ToolbarButton("", "Undo", "edit-undo", () => RestoreHistory(undoLayouts, redoLayouts, undo: true));
+        redoLayout = ToolbarButton("", "Redo", "edit-redo", () => RestoreHistory(redoLayouts, undoLayouts, undo: false));
         var menu = new TableLayout
         {
             Spacing = new Size(5, 3),
@@ -156,11 +157,14 @@ internal sealed partial class NetworkTopologyDesigner : Form
                             preload.Checked = preload.Checked != true;
                             toolStatus.Text = preload.Checked == true ? "Imports will capture a starter if needed." : "Imports will preserve only an existing starter.";
                         }), ("Close", Close)),
-                    MenuButton("Edit", ("Undo layout edit", undoLayout.PerformClick), ("Redo layout edit", redoLayout.PerformClick),
+                    MenuButton("Edit", ("Select All Devices", SelectAllDevices),
+                        ("Cut Selection", () => DeleteSelectedDevices(cut: true)),
+                        ("Copy Selection", CopyTopologySelection), ("Paste Selection", PasteTopologySelection),
+                        ("Undo", undoLayout.PerformClick), ("Redo", redoLayout.PerformClick),
                         ("Select / Move", SelectTool), ("Draw Cable", CableTool), ("Insert Text", InsertText)),
-                    MenuButton("View", ("Fit Canvas", canvas.Fit), ("Open All Consoles", () => OpenConsoles(null))),
+                    MenuButton("View", CreateCanvasViewMenu()),
                     MenuButton("Options", ("Set Student Starter", CaptureStudentStarter), ("Router Hardware…", EditRouterHardware)),
-                    FlatAction("Insert Text", InsertText), start, consoles, analyzer, simulationMode, null)
+                    FlatAction("Insert Text", InsertText), start, consoles, analyzer, simulationMode, zoomLabel, null)
             }
         };
         var toolbar = new StackLayout
@@ -247,10 +251,12 @@ internal sealed partial class NetworkTopologyDesigner : Form
         inspector.Items.Add(new StackLayoutItem(PaneScroller(ipMap), true));
         inspectorDock.Content = inspector;
         cableInspector = cableOptions;
+        canvasViewport.Content = canvas;
+        canvasViewport.SizeChanged += (_, _) => { if (fitCanvas) ApplyCanvasZoom(); };
         var panes = new StackLayout
         {
             Orientation = Orientation.Horizontal, Spacing = 5, VerticalContentAlignment = VerticalAlignment.Stretch,
-            Items = { paletteDock, new StackLayoutItem(canvas, true), inspectorDock }
+            Items = { paletteDock, new StackLayoutItem(canvasViewport, true), inspectorDock }
         };
         Content = new StackLayout
         {
@@ -260,7 +266,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
         StyleDesigner(menu, toolbar, palette, inspector);
         ConfigureLayoutHistory();
         RefreshTopology();
-        canvas.Fit();
+        RestoreCanvasNavigation();
         if (Devices.Length > 0) Edit(EnsureLab);
     }
 
@@ -282,7 +288,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
         RefreshTopology();
         ClearLayoutHistory();
         SetTool(null, false);
-        canvas.Fit();
+        RefreshCanvasBounds();
     }
 
     private JsonObject[] Devices => working["Devices"]!.AsArray().OfType<JsonObject>().ToArray();
@@ -346,6 +352,11 @@ internal sealed partial class NetworkTopologyDesigner : Form
             item.Click += (_, _) => entry.Action();
             menu.Items.Add(item);
         }
+        return MenuButton(title, menu);
+    }
+
+    private static Button MenuButton(string title, ContextMenu menu)
+    {
         var button = new Button { Text = title, MinimumSize = Size.Empty };
         button.Click += (_, _) => ShowTopologyMenu(menu, button, new PointF(0, button.Height));
         return button;
@@ -394,6 +405,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
 
     private void SetTool(string? kind, bool cable)
     {
+        if ((kind != null || cable) && !CanEditEquipment()) return;
         deleteMode = false;
         canvas.DeleteMode = false;
         component = kind;
@@ -418,7 +430,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
 
     private void PlaceSelectedComponent(PointF point)
     {
-        if (component == null) return;
+        if (component == null || !CanEditEquipment()) return;
         string deviceName = name.Text?.Trim() ?? "";
         if (deviceName.Length == 0)
         {
@@ -430,7 +442,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
         }
         var topology = JsonNode.Parse((string)Call("AddDevice", working.ToJsonString(), component, deviceName)!)!.AsObject();
         var added = topology["Devices"]!.AsArray().Last()!.AsObject();
-        TopologyDesignerCanvas.SetLocation(added, point);
+        TopologyDesignerCanvas.SetLocation(added, canvas.SnapPosition(point));
         ApplyTopologyAddition(topology, "Devices", added);
         canvas.SelectDevice((string)added["Id"]!);
         name.Text = "";
@@ -547,6 +559,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
 
     private void ConnectEndpoints(Endpoint left, Endpoint right)
     {
+        if (!CanEditEquipment()) return;
         var topology = JsonNode.Parse((string)Call("AddCable", working.ToJsonString(), left.DeviceId, left.Port, right.DeviceId, right.Port)!)!.AsObject();
         ApplyTopologyAddition(topology, "Links", topology["Links"]!.AsArray().Last()!.AsObject());
         SetCableStart(null);

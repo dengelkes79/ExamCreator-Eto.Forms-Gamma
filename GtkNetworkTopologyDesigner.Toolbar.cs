@@ -12,9 +12,14 @@ internal sealed partial class NetworkTopologyDesigner
 {
     private Button undoLayout = null!;
     private Button redoLayout = null!;
-    private readonly Stack<JsonObject> undoLayouts = new();
-    private readonly Stack<JsonObject> redoLayouts = new();
+    private readonly Stack<HistoryEdit> undoLayouts = new();
+    private readonly Stack<HistoryEdit> redoLayouts = new();
     private JsonObject? previousLayout;
+    private abstract record HistoryEdit;
+    private sealed record LayoutEdit(JsonObject Layout) : HistoryEdit;
+    private sealed record PasteEdit(JsonObject[] Devices, JsonObject[] Links, HashSet<string> PreviousSelection) : HistoryEdit;
+
+    private sealed record DeleteEdit(PasteEdit Group, (int Index, JsonObject Rule)[] Rules) : HistoryEdit;
 
     private static Button ToolbarButton(string text, string help, string icon, Action action)
     {
@@ -56,19 +61,221 @@ internal sealed partial class NetworkTopologyDesigner
         return button;
     }
 
+    private void SelectAllDevices()
+    {
+        if (chooseCable) return;
+        SetTool(null, false);
+        canvas.SelectDevices(Devices.Select(device => (string)device["Id"]!).ToHashSet());
+        canvas.Focus();
+    }
+
+    private readonly Scrollable canvasViewport = new()
+    {
+        Border = BorderType.None, ExpandContentWidth = true, ExpandContentHeight = true
+    };
+    private readonly Label zoomLabel = new() { Text = "Zoom: 100%" };
+    private float canvasZoom = 1;
+    private bool fitCanvas;
+
+    private ContextMenu CreateCanvasViewMenu()
+    {
+        var menu = new ContextMenu();
+        void ActionItem(string title, Action action)
+        {
+            var item = new ButtonMenuItem { Text = title };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+        void ToggleItem(string title, Action<bool> apply, bool initial = false)
+        {
+            var item = new CheckMenuItem { Text = title, Checked = initial };
+            item.CheckedChanged += (_, _) => apply(item.Checked);
+            menu.Items.Add(item);
+        }
+        ActionItem("Zoom In (Ctrl++)", () => ChangeCanvasZoom(.25f));
+        ActionItem("Zoom Out (Ctrl+-)", () => ChangeCanvasZoom(-.25f));
+        ActionItem("Reset Zoom (Ctrl+0)", ResetCanvasZoom);
+        ActionItem("Fit to View (Ctrl+1)", FitCanvasToView);
+        menu.Items.Add(new SeparatorMenuItem());
+        var preferences = LoadCanvasPreferences();
+        canvas.ShowGrid = preferences.ShowGrid;
+        canvas.SnapToGrid = preferences.SnapToGrid;
+        ToggleItem("Show Grid", value =>
+        {
+            canvas.ShowGrid = value;
+            canvas.Invalidate();
+            Edit(() => UpdateCanvasPreferences(current => current with { ShowGrid = value }));
+        }, preferences.ShowGrid);
+        ToggleItem("Snap to Grid (20 px)", value =>
+        {
+            canvas.SnapToGrid = value;
+            Edit(() => UpdateCanvasPreferences(current => current with { SnapToGrid = value }));
+        }, preferences.SnapToGrid);
+        menu.Items.Add(new SeparatorMenuItem());
+        AddCanvasLabelOptions(menu);
+        ActionItem("Reset Interface Label Positions", ResetInterfaceLabelPositions);
+        ToggleItem("Lock All Equipment", SetEquipmentLocked);
+        menu.Items.Add(new SeparatorMenuItem());
+        ActionItem("Open All Consoles", () => OpenConsoles(null));
+        return menu;
+    }
+
+    private void ResetInterfaceLabelPositions() => Edit(() =>
+    {
+        if (!CanEditEquipment()) return;
+        foreach (var link in Links)
+            foreach (string key in TopologyDesignerCanvas.InterfaceOffsetKeys)
+                if (link[key] != null) link[key] = 0f;
+        canvas.Invalidate();
+        RecordLayout();
+    });
+
+    private void SetEquipmentLocked(bool locked)
+    {
+        canvas.EquipmentLocked = locked;
+        SetTool(null, false);
+        if (locked) toolStatus.Text = "Equipment is locked.";
+    }
+
+    private bool CanEditEquipment()
+    {
+        if (!canvas.EquipmentLocked) return true;
+        toolStatus.Text = "Unlock equipment to edit the topology.";
+        return false;
+    }
+
+    private void ApplyCanvasZoom()
+    {
+        if (fitCanvas && canvasViewport.Width > 36 && canvasViewport.Height > 36)
+            canvasZoom = Math.Min(3, canvas.FitZoom(new Size(canvasViewport.Width - 2, canvasViewport.Height - 2)));
+        canvas.SetNavigationZoom(canvasZoom);
+        zoomLabel.Text = $"Zoom: {canvasZoom * 100:0}%";
+    }
+
+    private void RestoreCanvasNavigation()
+    {
+        var preferences = LoadCanvasPreferences();
+        canvasZoom = float.IsFinite(preferences.CanvasZoom) ? Math.Clamp(preferences.CanvasZoom, .25f, 3f) : 1f;
+        fitCanvas = preferences.FitCanvas;
+        RefreshCanvasBounds();
+
+        var position = new Point(Math.Max(0, preferences.CanvasScrollX), Math.Max(0, preferences.CanvasScrollY));
+        if (!fitCanvas && position != Point.Empty)
+            Shown += (_, _) => Application.Instance.AsyncInvoke(() =>
+            {
+                // GTK applies scroll offsets only after the zoomed content has been allocated.
+                if (!designerClosing && !canvasViewport.IsDisposed && !fitCanvas)
+                    canvasViewport.ScrollPosition = position;
+            });
+        Closing += (_, e) =>
+        {
+            if (!e.Cancel && canvasViewport.Loaded && !canvasViewport.IsDisposed)
+                SaveCanvasNavigation();
+        };
+    }
+
+    private void SaveCanvasNavigation()
+    {
+        var position = canvasViewport.ScrollPosition;
+        try
+        {
+            UpdateCanvasPreferences(current => current with
+            {
+                CanvasZoom = canvasZoom, FitCanvas = fitCanvas,
+                CanvasScrollX = position.X, CanvasScrollY = position.Y
+            });
+        }
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Could not save canvas navigation: {error.Message}");
+        }
+    }
+
+    private void RefreshCanvasBounds()
+    {
+        canvas.Fit();
+        ApplyCanvasZoom();
+    }
+
+    private void SaveCanvasZoom() => Edit(() =>
+        UpdateCanvasPreferences(current => current with { CanvasZoom = canvasZoom, FitCanvas = fitCanvas }));
+
+    private void ChangeCanvasZoom(float step)
+    {
+        fitCanvas = false;
+        canvasZoom = Math.Clamp(MathF.Round((canvasZoom + step) * 4) / 4, .25f, 3f);
+        ApplyCanvasZoom();
+        SaveCanvasZoom();
+    }
+
+    private void ResetCanvasZoom()
+    {
+        fitCanvas = false;
+        canvasZoom = 1;
+        RefreshCanvasBounds();
+        SaveCanvasZoom();
+    }
+
+    private void FitCanvasToView()
+    {
+        fitCanvas = true;
+        RefreshCanvasBounds();
+        canvasViewport.ScrollPosition = Point.Empty;
+        SaveCanvasZoom();
+    }
+
+    private bool HandleZoomShortcut(KeyEventArgs e)
+    {
+        if (e.Modifiers is not (Keys.Control or (Keys.Control | Keys.Shift))) return false;
+        switch (e.Key)
+        {
+            case Keys.Equal or Keys.Add:
+                ChangeCanvasZoom(.25f);
+                break;
+            case Keys.Minus or Keys.Subtract:
+                ChangeCanvasZoom(-.25f);
+                break;
+            case Keys.D0 or Keys.Keypad0:
+                ResetCanvasZoom();
+                break;
+            case Keys.D1 or Keys.Keypad1:
+                FitCanvasToView();
+                break;
+            default:
+                return false;
+        }
+        e.Handled = true;
+        return true;
+    }
+
     private void ConfigureLayoutHistory()
     {
         canvas.MouseUp += (_, _) => RecordLayout();
-        undoLayout.ToolTip = "Undo layout edit (Ctrl+Z)";
-        redoLayout.ToolTip = "Redo layout edit (Ctrl+Y or Ctrl+Shift+Z)";
+        undoLayout.ToolTip = "Undo (Ctrl+Z)";
+        redoLayout.ToolTip = "Redo (Ctrl+Y or Ctrl+Shift+Z)";
         canvas.KeyDown += (_, e) =>
         {
+            if (HandleZoomShortcut(e)) return;
             if (chooseCable) return;
-            if (e.Key == Keys.Delete && e.Modifiers == Keys.None &&
-                Devices.FirstOrDefault(device => (string?)device["Id"] == canvas.SelectedDeviceId) is { } selectedDevice)
+            if (e.Modifiers == Keys.Control && e.Key == Keys.A)
             {
                 e.Handled = true;
-                DeleteCanvasItem(selectedDevice);
+                SelectAllDevices();
+                return;
+            }
+            if (e.Modifiers == Keys.Control && e.Key is Keys.C or Keys.X or Keys.V)
+            {
+                e.Handled = true;
+                if (e.Key == Keys.C) CopyTopologySelection();
+                else if (e.Key == Keys.X) DeleteSelectedDevices(cut: true);
+                else PasteTopologySelection();
+                return;
+            }
+            if (e.Key == Keys.Delete && e.Modifiers == Keys.None &&
+                canvas.SelectedDeviceId != null)
+            {
+                e.Handled = true;
+                DeleteSelectedDevices();
             }
             else if (e.Key == Keys.Z && e.Modifiers == Keys.Control && undoLayout.Enabled)
             {
@@ -90,9 +297,14 @@ internal sealed partial class NetworkTopologyDesigner
         var points = new JsonObject();
         foreach (var device in Devices)
             points[(string)device["Id"]!] = new JsonArray(device["X"]?.DeepClone(), device["Y"]?.DeepClone());
+        var interfaceOffsets = new JsonObject();
+        foreach (var link in Links)
+            interfaceOffsets[(string)link["Id"]!] = new JsonArray(TopologyDesignerCanvas.InterfaceOffsetKeys
+                .Select(key => (JsonNode?)JsonValue.Create((float?)link[key] ?? 0)).ToArray());
         return new JsonObject
         {
             ["Positions"] = points,
+            ["InterfaceOffsets"] = interfaceOffsets,
             ["DrawingShapes"] = working["DrawingShapes"]?.DeepClone(),
             ["CanvasLabels"] = working["CanvasLabels"]?.DeepClone()
         };
@@ -102,17 +314,41 @@ internal sealed partial class NetworkTopologyDesigner
     {
         var current = CaptureLayout();
         if (previousLayout == null || JsonNode.DeepEquals(previousLayout, current)) return;
-        undoLayouts.Push(previousLayout);
+        undoLayouts.Push(new LayoutEdit(previousLayout));
         redoLayouts.Clear();
         previousLayout = current;
         RefreshHistoryButtons();
     }
 
-    private void RestoreLayout(Stack<JsonObject> source, Stack<JsonObject> destination)
+    private void RestoreHistory(Stack<HistoryEdit> source, Stack<HistoryEdit> destination, bool undo) => Edit(() =>
     {
-        if (chooseCable) return;
-        if (!source.TryPop(out var layout)) return;
-        destination.Push(CaptureLayout());
+        if (chooseCable || !CanEditEquipment() || !source.TryPeek(out var entry)) return;
+        HistoryEdit reverse;
+        if (entry is PasteEdit paste)
+        {
+            if (undo) UndoGroupPaste(paste);
+            else ApplyGroupPaste(paste);
+            reverse = paste;
+        }
+        else if (entry is DeleteEdit deletion)
+        {
+            if (undo) RestoreDeletedDevices(deletion);
+            else RemoveDeviceGroup(deletion.Group);
+            reverse = deletion;
+        }
+        else
+        {
+            reverse = new LayoutEdit(CaptureLayout());
+            RestoreLayout(((LayoutEdit)entry).Layout);
+        }
+        source.Pop();
+        destination.Push(reverse);
+        previousLayout = CaptureLayout();
+        RefreshHistoryButtons();
+    });
+
+    private void RestoreLayout(JsonObject layout)
+    {
         var positions = layout["Positions"]!.AsObject();
         foreach (var device in Devices)
         {
@@ -120,11 +356,18 @@ internal sealed partial class NetworkTopologyDesigner
             device["X"] = position[0]?.DeepClone();
             device["Y"] = position[1]?.DeepClone();
         }
+        foreach (var link in Links)
+        {
+            if (layout["InterfaceOffsets"]?[(string)link["Id"]!] is not JsonArray offsets) continue;
+            for (int index = 0; index < TopologyDesignerCanvas.InterfaceOffsetKeys.Length; index++)
+            {
+                string key = TopologyDesignerCanvas.InterfaceOffsetKeys[index];
+                if (link[key] != null || (float?)offsets[index] != 0) link[key] = offsets[index]?.DeepClone();
+            }
+        }
         working["DrawingShapes"] = layout["DrawingShapes"]?.DeepClone();
         working["CanvasLabels"] = layout["CanvasLabels"]?.DeepClone();
         RefreshTopology();
-        previousLayout = CaptureLayout();
-        RefreshHistoryButtons();
     }
 
     private void ClearLayoutHistory()
@@ -153,7 +396,7 @@ internal sealed partial class NetworkTopologyDesigner
         SetTool(null, false);
         RefreshTopology();
         ClearLayoutHistory();
-        canvas.Fit();
+        RefreshCanvasBounds();
     });
 
     private void PrintTopology() => Edit(() =>
