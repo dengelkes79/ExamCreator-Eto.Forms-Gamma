@@ -193,6 +193,7 @@ internal sealed partial class NetworkTopologyDesigner
     private void RemoveFromRunningTopology(IEnumerable<string> deviceIds)
     {
         if (lab == null || RuntimeTopology is not { } topology) return;
+        if (deviceIds.Any(consoleTiles.ContainsKey)) consoleGrid?.Close();
         foreach (string deviceId in deviceIds)
             if (consoleWindows.GetValueOrDefault(deviceId) is { } console) console.Close();
         void RemoveMissing(string collectionName, JsonObject[] remaining)
@@ -319,6 +320,8 @@ internal sealed partial class NetworkTopologyDesigner
         {
             if (consoleWindows.GetValueOrDefault(group.Key) is GtkNetworkDeviceConsole deviceConsole)
                 deviceConsole.RefreshBootState();
+            if (consoleTiles.TryGetValue(group.Key, out var tile))
+                RefreshConsoleTile(group.Key, tile);
             var messages = (string)drain.Invoke(lab, new object[] { group.Key })!;
             foreach (var listener in group) listener.Console.AppendSyslog(messages);
         }
@@ -349,6 +352,7 @@ internal sealed partial class NetworkTopologyDesigner
 
     private void CloseConsoles()
     {
+        consoleGrid?.Close();
         foreach (var window in consoleWindows.Values.ToArray())
             window.Close();
     }
@@ -389,24 +393,18 @@ internal sealed partial class NetworkTopologyDesigner
         };
     }
 
-    private void OpenConsoles(string? id)
+    private void OpenConsoles(string id)
     {
         Edit(() =>
         {
-            if (id == null)
-            {
-                foreach (var device in Devices) OpenConsoles((string)device["Id"]!);
-                return;
-            }
-            string windowKey = id;
-            if (consoleWindows.TryGetValue(windowKey, out var existing))
+            if (consoleWindows.TryGetValue(id, out var existing))
             {
                 if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
                 existing.BringToFront();
                 return;
             }
             EnsureLab();
-            var consoles = Devices.Where(device => id == null || (string?)device["Id"] == id).ToArray();
+            var consoles = Devices.Where(device => (string?)device["Id"] == id).ToArray();
             if (consoles.Length == 0) return;
             if (GtkDeviceSettings.HasDeviceWindow((string?)consoles[0]["Kind"]))
             {
@@ -420,10 +418,7 @@ internal sealed partial class NetworkTopologyDesigner
             }
             if (GtkNetworkDeviceConsole.Supports((string?)consoles[0]["Kind"]))
             {
-                var terminal = new GtkDeviceConsole(() => (string)RunLab("Prompt", id)!,
-                    command => ExecuteDesignerCommand(id, command),
-                    prefix => (string?)RunLab("CommandHelp", id, prefix),
-                    input => (string)RunLab("CompleteCommand", id, input)!);
+                var terminal = CreateDesignerTerminal(id);
                 var router = new GtkNetworkDeviceConsole(id, terminal, this,
                     () => designerDevices?.OfType<JsonObject>().FirstOrDefault(device => (string?)device["id"] == id),
                     () => lab, () => consoleWindows.Values.ToArray(), () => SaveDeviceConfiguration(id), name =>
@@ -457,10 +452,7 @@ internal sealed partial class NetworkTopologyDesigner
                 Title = (string?)consoles[0]["Name"] + " — Console",
                 ClientSize = new Size(790, 510), Resizable = true, Owner = this
             };
-            var deviceTerminal = new GtkDeviceConsole(() => (string)RunLab("Prompt", id)!,
-                command => ExecuteDesignerCommand(id, command),
-                prefix => (string?)RunLab("CommandHelp", id, prefix),
-                input => (string)RunLab("CompleteCommand", id, input)!);
+            var deviceTerminal = CreateDesignerTerminal(id);
             void ShowSettings() => ShowTool("Device settings " + id, () => new GtkDeviceSettings(id, RunLab, () =>
             {
                 var current = Devices.Single(item => (string?)item["Id"] == id);

@@ -221,6 +221,11 @@ internal sealed class GtkNetworkDeviceConsole : Form
 
     private void RefreshBootState(string state, string kind)
     {
+        if (getLab() is { } lab) RefreshConsolePower(terminal, lab, id, state, kind);
+    }
+
+    internal static void RefreshConsolePower(GtkDeviceConsole terminal, object lab, string id, string state, string kind)
+    {
         terminal.SetPowerState(state, kind switch
         {
             "Router" or "Cisco2811" or "Cisco2911" => "router",
@@ -228,11 +233,11 @@ internal sealed class GtkNetworkDeviceConsole : Form
             _ => "switch"
         }, () =>
         {
-            var engine = Router();
+            var engine = Invoke(lab, "Router", Invoke(lab, "Device", id))!;
             var type = engine.GetType();
             return ((bool)type.GetProperty("LastReloadHadStartup", Members)!.GetValue(engine)!,
                 (string?)type.GetProperty("MotdBanner", Members)!.GetValue(engine) ?? "",
-                Text(Configuration(), "Hostname"));
+                ReadHostname(lab, id) ?? "");
         });
     }
 

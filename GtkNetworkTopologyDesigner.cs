@@ -80,7 +80,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
             RunLab("StartAll");
             RefreshLinkLights();
         }));
-        var consoles = ToolbarButton("Open All Consoles", "Open All Consoles", "utilities-terminal", () => OpenConsoles(null));
+        var consoles = ToolbarButton("Open All Consoles", "Open All Consoles", "utilities-terminal", OpenConsoleGrid);
         var analyzer = FlatAction("Routing Analyzer", ShowRoutingAnalyzer);
         analyzer.Enabled = false;
         analyzer.ToolTip = "Switch to Simulation to use routing events and SPAN capture.";

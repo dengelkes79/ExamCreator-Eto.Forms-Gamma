@@ -116,7 +116,7 @@ internal sealed partial class NetworkTopologyDesigner
         ActionItem("Reset Interface Label Positions", ResetInterfaceLabelPositions);
         ToggleItem("Lock All Equipment", SetEquipmentLocked);
         menu.Items.Add(new SeparatorMenuItem());
-        ActionItem("Open All Consoles", () => OpenConsoles(null));
+        ActionItem("Open All Consoles", OpenConsoleGrid);
         return menu;
     }
 
