@@ -254,7 +254,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
         Content = new StackLayout
         {
             Padding = 8, Spacing = 5, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Items = { menu, toolbar, new StackLayoutItem(panes, true), toolStatus, footer }
+            Items = { menu, toolbar, CreateDockGuides(), new StackLayoutItem(panes, true), toolStatus, footer }
         };
         StyleDesigner(menu, toolbar, palette, summaryPanel, ipPanel);
         ConfigureLayoutHistory();
