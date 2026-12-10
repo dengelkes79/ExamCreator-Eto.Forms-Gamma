@@ -216,6 +216,11 @@ internal sealed class TopologyDesignerCanvas : Drawable
             interfaceDrag = null;
             pressedAt = null;
             dragged = false;
+            if (ShapeTool == "Text Box" && HitLabel(e.Location) is { } box && TextBoxSize(box) != null)
+            {
+                EditLabel?.Invoke(box);
+                return;
+            }
             if (ShapeTool != null)
             {
                 shapeStart = shapeEnd = ToWorld(e.Location);
@@ -342,7 +347,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
             if (ShapeTool is { } kind && shapeStart is { } first)
             {
                 shapeStart = null;
-                ShapePlaced?.Invoke(kind, first, shapeEnd);
+                ShapePlaced?.Invoke(kind, first, ToWorld(e.Location));
                 Invalidate();
                 return;
             }
@@ -428,7 +433,13 @@ internal sealed class TopologyDesignerCanvas : Drawable
 
     internal void Fit()
     {
-        var points = devices.Select(DevicePosition).Concat(TextLabels.Select(DevicePosition))
+        var points = devices.Select(DevicePosition).Concat(TextLabels.SelectMany(label =>
+        {
+            var origin = DevicePosition(label);
+            return TextBoxSize(label) is { } box
+                ? new[] { origin, new PointF(origin.X + box.Width, origin.Y + box.Height) }
+                : new[] { origin };
+        }))
             .Concat(Shapes.SelectMany(shape => new[] { ShapePoint(shape, "1"), ShapePoint(shape, "2") })).ToArray();
         if (points.Length == 0)
         {
@@ -460,7 +471,7 @@ internal sealed class TopologyDesignerCanvas : Drawable
     private float SymbolZoom => navigationZoom ?? 1;
     private float Scale => navigationZoom ?? FitZoom(Size);
     private PointF Offset => new((Width - world.Width * Scale) / 2, (Height - world.Height * Scale) / 2);
-    private PointF ToScreen(PointF point) =>
+    internal PointF ToScreen(PointF point) =>
         new((point.X - world.X) * Scale + Offset.X, (point.Y - world.Y) * Scale + Offset.Y);
     private PointF ToWorld(PointF point) =>
         new((point.X - Offset.X) / Scale + world.X, (point.Y - Offset.Y) / Scale + world.Y);
@@ -474,6 +485,8 @@ internal sealed class TopologyDesignerCanvas : Drawable
     private JsonObject? HitLabel(PointF point) => TextLabels.Reverse().FirstOrDefault(label =>
     {
         var origin = ToScreen(DevicePosition(label));
+        if (TextBoxSize(label) is { } box)
+            return new RectangleF(origin.X, origin.Y, box.Width * Scale, box.Height * Scale).Contains(point);
         string[] lines = LabelLines((string?)label["Text"] ?? "");
         using var font = LabelFont(label);
         float width = lines.Max(line => font.MeasureString(line).Width);
@@ -481,8 +494,62 @@ internal sealed class TopologyDesignerCanvas : Drawable
             point.Y >= origin.Y && point.Y <= origin.Y + lines.Length * font.LineHeight;
     });
 
+    internal static SizeF? TextBoxSize(JsonObject? label)
+    {
+        if (label?["BoxWidth"] is not JsonValue width || label["BoxHeight"] is not JsonValue height ||
+            !width.TryGetValue<float>(out float w) || !height.TryGetValue<float>(out float h) ||
+            !float.IsFinite(w) || !float.IsFinite(h) || w <= 0 || h <= 0)
+            return null;
+        return new SizeF(w, h);
+    }
+
     private Font LabelFont(JsonObject label, float drawingScale = 1) =>
-        new(SystemFont.Default, Math.Clamp(((float?)label["FontSize"] ?? 16) * Scale, 8, 72) / drawingScale);
+        new(SystemFont.Default, Math.Clamp(CanvasLabelFontSize(label) * Scale, 8, 72) / drawingScale);
+
+    internal static float CanvasLabelFontSize(JsonObject? label)
+    {
+        // Parsed JSON numbers and live JsonValues can have different CLR numeric types.
+        if (label?["FontSize"] is not JsonValue value) return 16;
+        if (value.TryGetValue<float>(out var single) && float.IsFinite(single))
+            return Math.Clamp(single, 8, 72);
+        if (value.TryGetValue<double>(out var number) && double.IsFinite(number))
+            return (float)Math.Clamp(number, 8, 72);
+        if (value.TryGetValue<int>(out var integer))
+            return Math.Clamp(integer, 8, 72);
+        return 16;
+    }
+
+    private static IEnumerable<string> WrapTextBox(string text, Font font, float width)
+    {
+        if (width <= 0) yield break;
+        foreach (string paragraph in LabelLines(text))
+        {
+            string line = "";
+            foreach (string word in paragraph.Split(' '))
+            {
+                string candidate = line.Length == 0 ? word : line + " " + word;
+                if (font.MeasureString(candidate).Width <= width)
+                {
+                    line = candidate;
+                    continue;
+                }
+                if (line.Length != 0) yield return line;
+                line = "";
+                var symbols = System.Globalization.StringInfo.GetTextElementEnumerator(word);
+                while (symbols.MoveNext())
+                {
+                    string symbol = symbols.GetTextElement();
+                    if (line.Length != 0 && font.MeasureString(line + symbol).Width > width)
+                    {
+                        yield return line;
+                        line = "";
+                    }
+                    line += symbol;
+                }
+            }
+            yield return line;
+        }
+    }
 
     private static string[] LabelLines(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
     private static PointF ShapePoint(JsonObject shape, string suffix) =>
@@ -677,6 +744,20 @@ internal sealed class TopologyDesignerCanvas : Drawable
         {
             var point = PaintPoint(DevicePosition(label));
             using var font = LabelFont(label, zoom);
+            if (TextBoxSize(label) is { } box)
+            {
+                float width = box.Width * Scale / zoom, height = box.Height * Scale / zoom;
+                g.FillRectangle(Colors.White, point.X, point.Y, width, height);
+                g.DrawRectangle(Color.FromArgb(138, 151, 167), point.X, point.Y, width, height);
+                float textY = point.Y + 3;
+                foreach (var line in WrapTextBox((string?)label["Text"] ?? "", font, width - 8))
+                {
+                    if (textY + font.LineHeight > point.Y + height) break;
+                    g.DrawText(font, ink, point.X + 4, textY, line);
+                    textY += font.LineHeight;
+                }
+                continue;
+            }
             float y = point.Y;
             foreach (var line in LabelLines((string?)label["Text"] ?? ""))
             {

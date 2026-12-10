@@ -71,7 +71,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
             if (chooseCable) return;
             SetTool(null, false);
             canvas.LabelMode = insertLabel = true;
-            toolStatus.Text = "Click empty canvas space to place a text label.";
+            toolStatus.Text = "Click the canvas to type. Click a label to edit it.";
         }
         var start = ToolbarButton("Start All Devices", "Start All Devices", "media-playback-start", () => Edit(() =>
         {
@@ -138,7 +138,8 @@ internal sealed partial class NetworkTopologyDesigner : Form
                     ToolButton("□", "Draw rectangle", () => StartShape("Rectangle")),
                     ToolButton("○", "Draw ellipse", () => StartShape("Ellipse")),
                     ToolButton("╱", "Draw annotation line", () => StartShape("Line")),
-                    ToolButton("T", "Insert or edit text", InsertText)
+                    ToolButton("T", "Insert or edit text", InsertText),
+                    ToolButton("▣", "Draw or edit a text box", () => StartShape("Text Box"))
                 }
             }
         };
@@ -161,7 +162,8 @@ internal sealed partial class NetworkTopologyDesigner : Form
                         ("Cut Selection", () => DeleteSelectedDevices(cut: true)),
                         ("Copy Selection", CopyTopologySelection), ("Paste Selection", PasteTopologySelection),
                         ("Undo", undoLayout.PerformClick), ("Redo", redoLayout.PerformClick),
-                        ("Select / Move", SelectTool), ("Draw Cable", CableTool), ("Insert Text", InsertText)),
+                        ("Select / Move", SelectTool), ("Draw Cable", CableTool), ("Insert Text", InsertText),
+                        ("Draw Text Box", () => StartShape("Text Box"))),
                     MenuButton("View", CreateCanvasViewMenu()),
                     MenuButton("Options", ("Set Student Starter", CaptureStudentStarter), ("Router Hardware…", EditRouterHardware)),
                     FlatAction("Insert Text", InsertText), start, consoles, analyzer, simulationMode, zoomLabel, null)

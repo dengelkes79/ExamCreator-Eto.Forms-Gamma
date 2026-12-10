@@ -275,6 +275,8 @@ internal sealed partial class NetworkTopologyDesigner
         {
             if (designerClosing) return;
             designerClosing = true;
+            finishLabelEdit?.Invoke(false);
+            finishBoxEdit?.Invoke(false);
             simulationTimer.Stop();
             CloseTools();
             CloseConsoles();
@@ -563,6 +565,12 @@ internal sealed partial class NetworkTopologyDesigner
         if (kind == "Line"
             ? Math.Abs(start.X - end.X) + Math.Abs(start.Y - end.Y) < 4
             : Math.Abs(start.X - end.X) < 4 || Math.Abs(start.Y - end.Y) < 4) return;
+        if (kind == "Text Box")
+        {
+            OpenTextBox(new PointF(Math.Min(start.X, end.X), Math.Min(start.Y, end.Y)),
+                new SizeF(Math.Abs(end.X - start.X), Math.Abs(end.Y - start.Y)), null);
+            return;
+        }
         working["DrawingShapes"] ??= new JsonArray();
         working["DrawingShapes"]!.AsArray().Add(new JsonObject
         {
@@ -578,42 +586,82 @@ internal sealed partial class NetworkTopologyDesigner
         if (insertLabel) ShowLabelEditor(point, null);
     }
 
-    private void ShowLabelEditor(PointF point, JsonObject? existing) => ShowTool("Canvas text", () =>
+    private Gtk.Popover? labelEditor;
+    private Gtk.Entry? labelInput;
+    private Action<bool>? finishLabelEdit;
+
+    private void ShowLabelEditor(PointF point, JsonObject? existing)
     {
-        var form = new Form { Title = existing == null ? "Insert Text" : "Edit Text", ClientSize = new Size(435, 220) };
-        var input = new TextArea { Text = (string?)existing?["Text"] ?? "" };
-        var size = new NumericStepper { MinValue = 8, MaxValue = 72, Value = (double?)existing?["FontSize"] ?? 16 };
-        var apply = Button(existing == null ? "Insert" : "Apply", () =>
+        // A modal popover grabs input. Open it after GTK finishes the canvas click.
+        Application.Instance.AsyncInvoke(() =>
         {
-            if (!CanEditEquipment() || string.IsNullOrWhiteSpace(input.Text)) return;
-            if (existing != null && !(working["CanvasLabels"] as JsonArray ?? new JsonArray()).Contains(existing))
-            {
-                form.Close();
-                return;
-            }
-            var label = existing ?? new JsonObject
-            {
-                ["Id"] = Guid.NewGuid().ToString("N"), ["X"] = point.X, ["Y"] = point.Y
-            };
-            label["Text"] = input.Text.Trim();
-            label["FontSize"] = size.Value;
-            if (existing == null)
-            {
-                working["CanvasLabels"] ??= new JsonArray();
-                working["CanvasLabels"]!.AsArray().Add(label);
-            }
-            RefreshTopology();
-            RecordLayout();
-            SetTool(null, false);
-            form.Close();
+            if (designerClosing || IsDisposed || (!insertLabel && canvas.ShapeTool != "Text Box")) return;
+            if (TopologyDesignerCanvas.TextBoxSize(existing) is { } size)
+                OpenTextBox(point, size, existing);
+            else if (insertLabel)
+                Edit(() => BeginInlineLabel(point, existing));
         });
-        var layout = new DynamicLayout { Padding = 12, Spacing = new Size(8, 8) };
-        layout.Add(input, yscale: true);
-        layout.AddRow(new Label { Text = "Font size" }, size, null, apply, Button("Cancel", form.Close));
-        form.Content = layout;
-        form.Shown += (_, _) => input.Focus();
-        return form;
-    });
+    }
+
+    private void BeginInlineLabel(PointF point, JsonObject? existing)
+    {
+        if (!CanEditEquipment() || canvas.ControlObject is not Gtk.Widget anchor) return;
+        if (labelEditor == null)
+        {
+            var input = labelInput = new Gtk.Entry { WidthChars = 28 };
+            var editor = labelEditor = new Gtk.Popover(anchor) { Position = Gtk.PositionType.Bottom };
+            editor.Add(input);
+            input.Show();
+            input.Activated += (_, _) => finishLabelEdit?.Invoke(true);
+            editor.Closed += (_, _) => finishLabelEdit?.Invoke(true);
+            [GLib.ConnectBefore]
+            void CancelOnEscape(object sender, Gtk.KeyPressEventArgs args)
+            {
+                if (args.Event.Key != Gdk.Key.Escape) return;
+                args.RetVal = true;
+                finishLabelEdit?.Invoke(false);
+            }
+            input.KeyPressEvent += CancelOnEscape;
+        }
+
+        var original = working;
+        var position = canvas.ToScreen(point);
+        labelEditor.PointingTo = new Gdk.Rectangle((int)position.X, (int)position.Y, 1, 1);
+        labelInput!.Text = ((string?)existing?["Text"] ?? "")
+            .Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
+        finishLabelEdit = save =>
+        {
+            finishLabelEdit = null;
+            string text = labelInput.Text.Trim();
+            labelEditor.Popdown();
+            if (!save || designerClosing || IsDisposed || !ReferenceEquals(working, original) ||
+                text.Length == 0 || !CanEditEquipment()) return;
+
+            Edit(() =>
+            {
+                if (existing != null)
+                {
+                    if (working["CanvasLabels"] is not JsonArray labels || !labels.Contains(existing) ||
+                        (string?)existing["Text"] == text) return;
+                    existing["Text"] = text;
+                }
+                else
+                {
+                    working["CanvasLabels"] ??= new JsonArray();
+                    working["CanvasLabels"]!.AsArray().Add(new JsonObject
+                    {
+                        ["Id"] = Guid.NewGuid().ToString("N"),
+                        ["X"] = point.X, ["Y"] = point.Y, ["Text"] = text, ["FontSize"] = 16f
+                    });
+                }
+                RefreshTopology();
+                RecordLayout();
+            });
+        };
+        labelEditor.Popup();
+        labelInput.GrabFocus();
+        if (existing != null) labelInput.SelectRegion(0, -1);
+    }
 
     private void EditGradingRules() => Edit(() => ShowTool("PBQ Grading Rules", () =>
     {
