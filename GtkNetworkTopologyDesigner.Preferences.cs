@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using Eto.Drawing;
 using Eto.Forms;
 
 namespace ExamCreator_Eto.Forms;
@@ -49,63 +50,108 @@ internal sealed partial class NetworkTopologyDesigner
         finally { File.Delete(temporary); }
     }
 
+    private CanvasPreferences visibleLabelPreferences = new();
+    private Action<CanvasPreferences>? synchronizeLabelMenu;
+
+    private void ApplyCanvasLabels(CanvasPreferences preferences)
+    {
+        visibleLabelPreferences = preferences;
+        canvas.ShowDeviceNames = preferences.DeviceNames;
+        canvas.ShowCliHostnames = preferences.CliHostnames;
+        canvas.ShowLinkIndicators = preferences.LinkIndicators;
+        canvas.ShowCableTypeLabels = preferences.CableTypes;
+        canvas.ShowInterfaceLabels(preferences.InterfaceLabels == InterfaceLabelMode.Always);
+        canvas.ShowInterfaceLabelsOnHover(preferences.InterfaceLabels == InterfaceLabelMode.Hover);
+        synchronizeLabelMenu?.Invoke(preferences);
+        canvas.Invalidate();
+    }
+
+    private void ChangeCanvasLabels(Func<CanvasPreferences, CanvasPreferences> update) => Edit(() =>
+    {
+        UpdateCanvasPreferences(update);
+        ApplyCanvasLabels(LoadCanvasPreferences());
+    });
+
     private void AddCanvasLabelOptions(ContextMenu menu)
     {
-        var preferences = LoadCanvasPreferences();
-        void AddToggle(string title, bool initial, Action<bool> apply,
-            Func<CanvasPreferences, bool, CanvasPreferences> update)
+        bool synchronizing = false;
+        CheckMenuItem AddToggle(string title, Func<CanvasPreferences, bool, CanvasPreferences> update)
         {
-            apply(initial);
-            var item = new CheckMenuItem { Text = title, Checked = initial };
-            item.CheckedChanged += (_, _) => Edit(() =>
+            var item = new CheckMenuItem { Text = title };
+            item.CheckedChanged += (_, _) =>
             {
-                apply(item.Checked);
-                canvas.Invalidate();
-                UpdateCanvasPreferences(current => update(current, item.Checked));
-            });
+                if (!synchronizing) ChangeCanvasLabels(current => update(current, item.Checked));
+            };
             menu.Items.Add(item);
+            return item;
         }
 
-        AddToggle("Show Device Names", preferences.DeviceNames, value => canvas.ShowDeviceNames = value,
-            (current, value) => current with { DeviceNames = value });
-        AddToggle("Show CLI Hostnames", preferences.CliHostnames, value => canvas.ShowCliHostnames = value,
-            (current, value) => current with { CliHostnames = value });
-        AddToggle("Show Link Indicators", preferences.LinkIndicators, value => canvas.ShowLinkIndicators = value,
-            (current, value) => current with { LinkIndicators = value });
-        AddToggle("Show Cable Type Labels", preferences.CableTypes, value => canvas.ShowCableTypeLabels = value,
-            (current, value) => current with { CableTypes = value });
-
-        var always = new CheckMenuItem { Text = "Show Interface Labels" };
-        var hover = new CheckMenuItem { Text = "Show Interface Labels on Hover" };
-        bool updating = false;
-        void ApplyMode(InterfaceLabelMode mode)
+        var names = AddToggle("Show Device Names", (current, value) => current with { DeviceNames = value });
+        var hostnames = AddToggle("Show CLI Hostnames", (current, value) => current with { CliHostnames = value });
+        var indicators = AddToggle("Show Link Indicators", (current, value) => current with { LinkIndicators = value });
+        var cableTypes = AddToggle("Show Cable Type Labels", (current, value) => current with { CableTypes = value });
+        var always = AddToggle("Show Interface Labels", (current, value) => current with
         {
-            updating = true;
+            InterfaceLabels = value ? InterfaceLabelMode.Always : InterfaceLabelMode.Hidden
+        });
+        var hover = AddToggle("Show Interface Labels on Hover", (current, value) => current with
+        {
+            InterfaceLabels = value ? InterfaceLabelMode.Hover : InterfaceLabelMode.Hidden
+        });
+        synchronizeLabelMenu = preferences =>
+        {
+            synchronizing = true;
             try
             {
-                always.Checked = mode == InterfaceLabelMode.Always;
-                hover.Checked = mode == InterfaceLabelMode.Hover;
+                names.Checked = preferences.DeviceNames;
+                hostnames.Checked = preferences.CliHostnames;
+                indicators.Checked = preferences.LinkIndicators;
+                cableTypes.Checked = preferences.CableTypes;
+                always.Checked = preferences.InterfaceLabels == InterfaceLabelMode.Always;
+                hover.Checked = preferences.InterfaceLabels == InterfaceLabelMode.Hover;
             }
-            finally { updating = false; }
-            canvas.ShowInterfaceLabels(always.Checked);
-            canvas.ShowInterfaceLabelsOnHover(hover.Checked);
-        }
-
-        void ChangeMode(InterfaceLabelMode mode)
-        {
-            if (updating) return;
-            Edit(() =>
-            {
-                ApplyMode(mode);
-                UpdateCanvasPreferences(current => current with { InterfaceLabels = mode });
-            });
-        }
-
-        ApplyMode(preferences.InterfaceLabels);
-        always.CheckedChanged += (_, _) => ChangeMode(always.Checked ? InterfaceLabelMode.Always : InterfaceLabelMode.Hidden);
-        hover.CheckedChanged += (_, _) => ChangeMode(hover.Checked ? InterfaceLabelMode.Hover : InterfaceLabelMode.Hidden);
-        menu.Items.Add(always);
-        menu.Items.Add(hover);
+            finally { synchronizing = false; }
+        };
+        ApplyCanvasLabels(LoadCanvasPreferences());
     }
+
+    private void ShowDesignerPreferences() => ShowTool("Designer Preferences", () =>
+    {
+        var initial = visibleLabelPreferences;
+        var names = new CheckBox { Text = "Show device names", Checked = initial.DeviceNames };
+        var hostnames = new CheckBox { Text = "Show CLI hostnames", Checked = initial.CliHostnames };
+        var indicators = new CheckBox { Text = "Show link indicators", Checked = initial.LinkIndicators };
+        var cableTypes = new CheckBox { Text = "Show cable type labels", Checked = initial.CableTypes };
+        var interfaces = new DropDown
+        {
+            DataStore = new[] { "Hidden", "Always visible", "On cable hover" },
+            SelectedIndex = (int)initial.InterfaceLabels
+        };
+        var window = new Form { Title = "Designer Preferences", ClientSize = new Size(390, 245) };
+        var options = new DynamicLayout { Padding = 12, Spacing = new Size(6, 7) };
+        options.Add(names);
+        options.Add(hostnames);
+        options.Add(indicators);
+        options.Add(cableTypes);
+        options.AddRow(new Label { Text = "Interface labels" }, interfaces);
+        var apply = Button("Apply", () => Edit(() =>
+        {
+            UpdateCanvasPreferences(current => current with
+            {
+                DeviceNames = names.Checked == true,
+                CliHostnames = hostnames.Checked == true,
+                LinkIndicators = indicators.Checked == true,
+                CableTypes = cableTypes.Checked == true,
+                InterfaceLabels = (InterfaceLabelMode)Math.Max(0, interfaces.SelectedIndex)
+            });
+            ApplyCanvasLabels(LoadCanvasPreferences());
+            window.Close();
+        }));
+        var content = new DynamicLayout { Padding = 10, Spacing = new Size(8, 8) };
+        content.Add(new GroupBox { Text = "Canvas labels", Content = options }, yscale: true);
+        content.AddRow(null, apply, Button("Cancel", window.Close));
+        window.Content = content;
+        return window;
+    });
 }
 #endif

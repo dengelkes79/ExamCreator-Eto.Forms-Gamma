@@ -165,7 +165,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
                         ("Select / Move", SelectTool), ("Draw Cable", CableTool), ("Insert Text", InsertText),
                         ("Draw Text Box", () => StartShape("Text Box"))),
                     MenuButton("View", CreateCanvasViewMenu()),
-                    MenuButton("Options", ("Set Student Starter", CaptureStudentStarter), ("Router Hardware…", EditRouterHardware)),
+                    MenuButton("Options", ("Preferences…", ShowDesignerPreferences), ("Set Student Starter", CaptureStudentStarter), ("Router Hardware…", EditRouterHardware)),
                     FlatAction("Insert Text", InsertText), start, consoles, analyzer, simulationMode, zoomLabel, null)
             }
         };
