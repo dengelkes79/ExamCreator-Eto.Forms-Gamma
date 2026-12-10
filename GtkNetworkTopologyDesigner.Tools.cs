@@ -275,7 +275,6 @@ internal sealed partial class NetworkTopologyDesigner
         {
             if (designerClosing) return;
             designerClosing = true;
-            finishLabelEdit?.Invoke(false);
             finishBoxEdit?.Invoke(false);
             simulationTimer.Stop();
             CloseTools();
@@ -586,10 +585,6 @@ internal sealed partial class NetworkTopologyDesigner
         if (insertLabel) ShowLabelEditor(point, null);
     }
 
-    private Gtk.Popover? labelEditor;
-    private Gtk.Entry? labelInput;
-    private Action<bool>? finishLabelEdit;
-
     private void ShowLabelEditor(PointF point, JsonObject? existing)
     {
         // A modal popover grabs input. Open it after GTK finishes the canvas click.
@@ -605,62 +600,9 @@ internal sealed partial class NetworkTopologyDesigner
 
     private void BeginInlineLabel(PointF point, JsonObject? existing)
     {
-        if (!CanEditEquipment() || canvas.ControlObject is not Gtk.Widget anchor) return;
-        if (labelEditor == null)
-        {
-            var input = labelInput = new Gtk.Entry { WidthChars = 28 };
-            var editor = labelEditor = new Gtk.Popover(anchor) { Position = Gtk.PositionType.Bottom };
-            editor.Add(input);
-            input.Show();
-            input.Activated += (_, _) => finishLabelEdit?.Invoke(true);
-            editor.Closed += (_, _) => finishLabelEdit?.Invoke(true);
-            [GLib.ConnectBefore]
-            void CancelOnEscape(object sender, Gtk.KeyPressEventArgs args)
-            {
-                if (args.Event.Key != Gdk.Key.Escape) return;
-                args.RetVal = true;
-                finishLabelEdit?.Invoke(false);
-            }
-            input.KeyPressEvent += CancelOnEscape;
-        }
-
-        var original = working;
-        var position = canvas.ToScreen(point);
-        labelEditor.PointingTo = new Gdk.Rectangle((int)position.X, (int)position.Y, 1, 1);
-        labelInput!.Text = ((string?)existing?["Text"] ?? "")
-            .Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
-        finishLabelEdit = save =>
-        {
-            finishLabelEdit = null;
-            string text = labelInput.Text.Trim();
-            labelEditor.Popdown();
-            if (!save || designerClosing || IsDisposed || !ReferenceEquals(working, original) ||
-                text.Length == 0 || !CanEditEquipment()) return;
-
-            Edit(() =>
-            {
-                if (existing != null)
-                {
-                    if (working["CanvasLabels"] is not JsonArray labels || !labels.Contains(existing) ||
-                        (string?)existing["Text"] == text) return;
-                    existing["Text"] = text;
-                }
-                else
-                {
-                    working["CanvasLabels"] ??= new JsonArray();
-                    working["CanvasLabels"]!.AsArray().Add(new JsonObject
-                    {
-                        ["Id"] = Guid.NewGuid().ToString("N"),
-                        ["X"] = point.X, ["Y"] = point.Y, ["Text"] = text, ["FontSize"] = 16f
-                    });
-                }
-                RefreshTopology();
-                RecordLayout();
-            });
-        };
-        labelEditor.Popup();
-        labelInput.GrabFocus();
-        if (existing != null) labelInput.SelectRegion(0, -1);
+        if (!CanEditEquipment() || canvas.ControlObject is not Gtk.Widget anchor ||
+            ControlObject is not Gtk.Window owner) return;
+        BeginTextBox(point, null, existing, anchor, owner);
     }
 
     private void EditGradingRules() => Edit(() => ShowTool("PBQ Grading Rules", () =>

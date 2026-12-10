@@ -25,7 +25,7 @@ internal sealed partial class NetworkTopologyDesigner
         });
     }
 
-    private void BeginTextBox(PointF point, SizeF bounds, JsonObject? existing, Gtk.Widget anchor, Gtk.Window owner)
+    private void BeginTextBox(PointF point, SizeF? bounds, JsonObject? existing, Gtk.Widget anchor, Gtk.Window owner)
     {
         if (textBoxInput == null)
         {
@@ -71,14 +71,16 @@ internal sealed partial class NetworkTopologyDesigner
             }
         }
 
+        finishBoxEdit?.Invoke(true);
         var original = working;
         var start = canvas.ToScreen(point);
-        var end = canvas.ToScreen(new PointF(point.X + bounds.Width, point.Y + bounds.Height));
+        var editorSize = bounds ?? new SizeF(225, 100);
+        var end = canvas.ToScreen(new PointF(point.X + editorSize.Width, point.Y + editorSize.Height));
         int width = Math.Clamp((int)(end.X - start.X), 80, 1000);
         int height = Math.Clamp((int)(end.Y - start.Y), 36, 700);
-        if (existing == null)
+        if (existing == null && bounds.HasValue)
         {
-            float pixelsPerUnit = (end.X - start.X) / bounds.Width;
+            float pixelsPerUnit = (end.X - start.X) / editorSize.Width;
             bounds = new SizeF(width / pixelsPerUnit, height / pixelsPerUnit);
         }
         textBoxScroller!.SetSizeRequest(width, height);
@@ -96,12 +98,19 @@ internal sealed partial class NetworkTopologyDesigner
                 working["CanvasLabels"] ??= new JsonArray();
                 var labels = working["CanvasLabels"]!.AsArray();
                 if (existing == null)
-                    labels.Add(new JsonObject
+                {
+                    var label = new JsonObject
                     {
                         ["Id"] = Guid.NewGuid().ToString("N"),
                         ["X"] = point.X, ["Y"] = point.Y, ["Text"] = text, ["FontSize"] = 16f,
-                        ["BoxWidth"] = bounds.Width, ["BoxHeight"] = bounds.Height
-                    });
+                    };
+                    if (bounds is { } box)
+                    {
+                        label["BoxWidth"] = box.Width;
+                        label["BoxHeight"] = box.Height;
+                    }
+                    labels.Add(label);
+                }
                 else
                 {
                     if (!labels.Contains(existing) || (string?)existing["Text"] == text) return;
@@ -127,7 +136,7 @@ internal sealed partial class NetworkTopologyDesigner
             textBoxPopover.Popup();
         }
         textBoxInput.GrabFocus();
-        toolStatus.Text = "Type in the text box. Ctrl+Enter saves, Escape cancels.";
+        toolStatus.Text = "Enter adds a line. Click away or press Ctrl+Enter to save. Escape cancels.";
     }
 }
 #endif
