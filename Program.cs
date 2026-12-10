@@ -32,6 +32,7 @@ internal static class Program
                 Console.Error.WriteLine($"Could not prepare GTK crash diagnostics: {error}");
             }
         }
+        ConfigureGtkRendering();
         var app = new Application(Eto.Platforms.Gtk);
 #endif
         var form = new MainForm();
@@ -39,4 +40,20 @@ internal static class Program
         app.Run(form);
         return 0;
     }
+#if !ETO_WPF
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "setenv")]
+    private static extern int SetNativeEnvironment(string name, string value, int overwrite);
+
+    private static void ConfigureGtkRendering()
+    {
+        if (!OperatingSystem.IsLinux() ||
+            (Environment.GetEnvironmentVariable("GDK_BACKEND") ??
+             Environment.GetEnvironmentVariable("XDG_SESSION_TYPE")) != "x11" ||
+            !System.IO.Directory.Exists("/sys/bus/pci/drivers/vmwgfx"))
+            return;
+
+        // WebKitGTK can fail to paint its web process on VMware's accelerated X11 renderer.
+        SetNativeEnvironment("WEBKIT_DISABLE_COMPOSITING_MODE", "1", 0);
+    }
+#endif
 }
