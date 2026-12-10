@@ -39,6 +39,8 @@ internal sealed partial class NetworkTopologyDesigner : Form
     private const string CablePickerKey = "Select cable interface";
     private StackLayout? cableInspector;
     private readonly Button cableToolButton;
+    private readonly Button insertTextButton;
+    private readonly Button drawingTextButton;
     internal event Action<JsonObject>? TopologySaved;
 
     internal NetworkTopologyDesigner(Type authoring, JsonObject? initial)
@@ -69,8 +71,10 @@ internal sealed partial class NetworkTopologyDesigner : Form
         void InsertText()
         {
             if (chooseCable) return;
+            bool enable = !insertLabel;
             SetTool(null, false);
-            canvas.LabelMode = insertLabel = true;
+            if (!enable) return;
+            SetInsertTextMode(true);
             toolStatus.Text = "Click the canvas to type. Click a label to edit it.";
         }
         var start = ToolbarButton("Start All Devices", "Start All Devices", "media-playback-start", () => Edit(() =>
@@ -126,6 +130,8 @@ internal sealed partial class NetworkTopologyDesigner : Form
 
         canvas.ShapePlaced += SaveShape;
         canvas.DrawFailed += error => toolStatus.Text = "Unable to draw the topology. " + error.GetBaseException().Message;
+        insertTextButton = FlatAction("Insert Text", InsertText);
+        drawingTextButton = ToolButton("T", "Insert or edit text", InsertText);
         var drawing = new Expander
         {
             Header = "Drawing palette",
@@ -138,7 +144,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
                     ToolButton("□", "Draw rectangle", () => StartShape("Rectangle")),
                     ToolButton("○", "Draw ellipse", () => StartShape("Ellipse")),
                     ToolButton("╱", "Draw annotation line", () => StartShape("Line")),
-                    ToolButton("T", "Insert or edit text", InsertText),
+                    drawingTextButton,
                     ToolButton("▣", "Draw or edit a text box", () => StartShape("Text Box"))
                 }
             }
@@ -166,7 +172,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
                         ("Draw Text Box", () => StartShape("Text Box"))),
                     MenuButton("View", CreateCanvasViewMenu()),
                     MenuButton("Options", ("Preferences…", ShowDesignerPreferences), ("Set Student Starter", CaptureStudentStarter), ("Router Hardware…", EditRouterHardware)),
-                    FlatAction("Insert Text", InsertText), start, consoles, analyzer, simulationMode, zoomLabel, null)
+                    insertTextButton, start, consoles, analyzer, simulationMode, zoomLabel, null)
             }
         };
         var toolbar = new StackLayout
@@ -310,6 +316,9 @@ internal sealed partial class NetworkTopologyDesigner : Form
             button.gamma-topology-component { background: #edf6fc; color: #162232; border: 1px solid #9cadc2; border-radius: 4px; padding: 0 6px; }
             button.gamma-topology-component:hover { background: #bcd6f4; }
             button.gamma-cable-active { color: #b42325; }
+            .gamma-topology-menu button.gamma-text-active, button.gamma-text-active {
+                background: #cce5ff; color: #133c64; box-shadow: inset 0 0 0 1px #326b9c;
+            }
             """);
         Gtk.StyleContext.AddProviderForScreen(Gdk.Screen.Default, css, 800);
     }
@@ -390,6 +399,17 @@ internal sealed partial class NetworkTopologyDesigner : Form
         return button;
     }
 
+    private void SetInsertTextMode(bool enabled)
+    {
+        canvas.LabelMode = insertLabel = enabled;
+        foreach (var button in new[] { insertTextButton, drawingTextButton })
+        {
+            if (button.ControlObject is not Gtk.Widget widget) continue;
+            if (enabled) widget.StyleContext.AddClass("gamma-text-active");
+            else widget.StyleContext.RemoveClass("gamma-text-active");
+        }
+    }
+
     private void SetTool(string? kind, bool cable)
     {
         if ((kind != null || cable) && !CanEditEquipment()) return;
@@ -408,7 +428,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
         canvas.ShapeTool = null;
         if (cableInspector != null) cableInspector.Visible = cable;
         canvas.CableMode = cable;
-        canvas.LabelMode = insertLabel = false;
+        SetInsertTextMode(false);
         SetCableStart(null);
         if (cablePicker is { } picker && picker.Window.Visible) picker.Window.Visible = false;
         toolStatus.Text = kind != null ? $"Click the canvas to place a {kind.ToLowerInvariant()}." :

@@ -272,7 +272,12 @@ internal sealed partial class NetworkTopologyDesigner
                 else PasteTopologySelection();
                 return;
             }
-            if (e.Key == Keys.Delete && e.Modifiers == Keys.None &&
+            if (e.Key == Keys.Delete && e.Modifiers == Keys.None && canvas.SelectedTextLabel is { } label)
+            {
+                e.Handled = true;
+                DeleteCanvasItem(label);
+            }
+            else if (e.Key == Keys.Delete && e.Modifiers == Keys.None &&
                 canvas.SelectedDeviceId != null)
             {
                 e.Handled = true;
@@ -297,7 +302,8 @@ internal sealed partial class NetworkTopologyDesigner
     {
         var points = new JsonObject();
         foreach (var device in Devices)
-            points[(string)device["Id"]!] = new JsonArray(device["X"]?.DeepClone(), device["Y"]?.DeepClone());
+            points[(string)device["Id"]!] = new JsonArray(device["X"]?.DeepClone(), device["Y"]?.DeepClone(),
+                device["NameOffsetX"]?.DeepClone(), device["NameOffsetY"]?.DeepClone());
         var interfaceOffsets = new JsonObject();
         foreach (var link in Links)
             interfaceOffsets[(string)link["Id"]!] = new JsonArray(TopologyDesignerCanvas.InterfaceOffsetKeys
@@ -356,6 +362,13 @@ internal sealed partial class NetworkTopologyDesigner
             if (positions[(string)device["Id"]!] is not JsonArray position) continue;
             device["X"] = position[0]?.DeepClone();
             device["Y"] = position[1]?.DeepClone();
+            RestoreOffset("NameOffsetX", position[2]);
+            RestoreOffset("NameOffsetY", position[3]);
+            void RestoreOffset(string key, JsonNode? value)
+            {
+                if (value == null) device.Remove(key);
+                else device[key] = value.DeepClone();
+            }
         }
         foreach (var link in Links)
         {
