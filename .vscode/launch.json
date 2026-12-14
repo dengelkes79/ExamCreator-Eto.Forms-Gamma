@@ -10,6 +10,8 @@
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       "env": {
+        "GDK_BACKEND": "x11",
+        "CERTEXAM_PDF_PYTHON": "${env:HOME}/.venvs/gamma-pdf/bin/python",
         "DOTNET_DbgEnableMiniDump": "1",
         "DOTNET_DbgMiniDumpType": "3",
         "DOTNET_DbgMiniDumpName": "${env:HOME}/.local/share/CertExamStudio-Gamma/diagnostics/gamma-%p-%t.dmp",
