@@ -54,7 +54,7 @@ public sealed partial class MainForm
                         saveExam, saveAs, saveCopy,
                         new SubMenuItem { Text = "Auto Save", Items = { autoSave, autoSaveInterval } },
                         new SeparatorMenuItem(),
-                        printExam,
+                        printExam, importPdf,
                         new SeparatorMenuItem(),
                         exit
                     }

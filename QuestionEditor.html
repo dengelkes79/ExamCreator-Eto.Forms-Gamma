@@ -18,7 +18,9 @@ button{cursor:pointer}button:disabled{opacity:.5}
 .editor-grip:hover,.editor-grip:focus-visible{background:#ded1f4}
 table{border-collapse:collapse}td,th{border:1px solid #a39bb2;padding:4px 6px}img{max-width:100%}
 .choice{display:grid;grid-template-columns:20px 25px minmax(0,1fr);gap:5px;align-items:center;margin:0 0 5px}
-.rich-choice{border:1px solid #e2ddeb;padding:5px;overflow:auto}
+.rich-choice{border:1px solid #e2ddeb;padding:4px 6px;min-height:1.4em;line-height:1.4;overflow:auto;overflow-wrap:anywhere}
+.rich-choice p{margin:0}.rich-choice p+p{margin-top:.35em}
+.rich-choice img{vertical-align:middle;object-fit:contain}
 dialog#link-dialog{width:min(420px,85vw);border:1px solid #b7afc6;border-radius:8px;color:inherit;padding:16px}
 #link-dialog::backdrop{background:#24203755}
 #link-dialog form,#link-dialog label{display:grid;gap:6px}
@@ -358,6 +360,7 @@ function renderChoices() {
     const input = document.createElement(item.rich ? 'div' : 'input');
     if (item.rich) {
       input.className = 'rich-choice';
+      input.setAttribute('aria-multiline', 'true');
       input.innerHTML = item.rich;
       input.contentEditable = 'true';
       input.setAttribute('role', 'textbox');

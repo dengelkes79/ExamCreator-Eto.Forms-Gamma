@@ -41,7 +41,7 @@ internal sealed partial class NetworkTopologyDesigner : Form
     private readonly Button cableToolButton;
     internal event Action<JsonObject>? TopologySaved;
 
-    internal NetworkTopologyDesigner(Type authoring, JsonObject? initial)
+    internal NetworkTopologyDesigner(Type authoring, JsonObject? initial, Func<Form, JsonObject, bool>? saveFile = null)
     {
         this.authoring = authoring;
         catalog = JsonSerializer.Deserialize<Component[]>((string)Call("ComponentCatalog")!)!;
@@ -89,6 +89,11 @@ internal sealed partial class NetworkTopologyDesigner : Form
         void SaveTopology() => Edit(() =>
         {
             Call("Validate", working.ToJsonString());
+            if (saveFile != null)
+            {
+                if (saveFile(this, working.DeepClone().AsObject())) toolStatus.Text = "Topology saved to file.";
+                return;
+            }
             TopologySaved?.Invoke(working.DeepClone().AsObject());
             toolStatus.Text = working["Simlet"] == null
                 ? "Topology saved to the question. Save the exam to keep it. Use Set Student Starter to preload these configurations in Student Preview."

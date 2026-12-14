@@ -176,19 +176,52 @@ internal sealed partial class GtkDeviceSettings : Form
         var dns = Text();
         var enabled = Check("Interface enabled", true);
         var addressing = Select(kind is "Cloud" or "DHCPServer" ? ["Static"] : ["Static", "DHCP"]);
-        void LoadV4()
+        void UpdateV4Fields(JsonNode config, JsonNode? nic)
         {
-            var config = Settings()["Cli"]!;
-            var nic = config["Running"]?[Selected(port)];
             address.Text = Value(nic, "Address").Replace("unassigned", "");
             mask.Text = Value(nic, "Mask", "255.255.255.0");
             gateway.Text = Value(config, "DefaultGateway");
             dns.Text = Value(config, "HostDnsServer");
+        }
+
+        void LoadV4()
+        {
+            var config = Settings()["Cli"]!;
+            var nic = config["Running"]?[Selected(port)];
+            UpdateV4Fields(config, nic);
             enabled.Checked = (bool?)nic?["AdminUp"] ?? true;
             addressing.SelectedIndex = (bool?)nic?["DhcpEnabled"] == true && kind is not ("Cloud" or "DHCPServer") ? 1 : 0;
         }
+
         port.SelectedIndexChanged += (_, _) => LoadV4();
         LoadV4();
+        if (kind is not ("Cloud" or "DHCPServer"))
+        {
+            void RefreshLease()
+            {
+                if (addressing.SelectedIndex != 1 || port.SelectedIndex < 0) return;
+                var config = Settings()["Cli"]!;
+                var nic = config["Running"]?[Selected(port)];
+                if ((bool?)nic?["DhcpEnabled"] == true) UpdateV4Fields(config, nic);
+            }
+
+            var leaseRefresh = new UITimer { Interval = 1 };
+            leaseRefresh.Elapsed += (_, _) =>
+            {
+                if (configPage != null && tabs.SelectedPage != configPage) return;
+                RefreshLease();
+            };
+            tabs.SelectedIndexChanged += (_, _) =>
+            {
+                if (tabs.SelectedPage == configPage) RefreshLease();
+            };
+            Shown += (_, _) => leaseRefresh.Start();
+            Closed += (_, _) =>
+            {
+                leaseRefresh.Stop();
+                leaseRefresh.Dispose();
+            };
+        }
         var apply = Button("Apply", () => Apply("ipv4", ("port", Selected(port)), ("address", address.Text),
             ("mask", mask.Text), ("gateway", gateway.Text), ("dns", dns.Text), ("enabled", enabled.Checked == true),
             ("dhcp", addressing.SelectedIndex == 1)));

@@ -63,6 +63,7 @@ public sealed partial class MainForm : Form
         open.Executed += (_, _) => OpenExam();
         closeExam.Executed += (_, _) => { if (CanDiscardChanges()) ClearExam(); };
         ConfigureFileCommands();
+        importPdf.Executed += (_, _) => ImportPdfQuestions();
         Closed += (_, _) =>
         {
             ReleaseQuestionBrowser();
@@ -310,7 +311,7 @@ public sealed partial class MainForm : Form
     {
         exam = null;
         explorer.DataStore = null;
-        closeExam.Enabled = saveExam.Enabled = saveAs.Enabled = saveCopy.Enabled = printExam.Enabled = addChoice.Enabled = addCase.Enabled = false;
+        importPdf.Enabled = closeExam.Enabled = saveExam.Enabled = saveAs.Enabled = saveCopy.Enabled = printExam.Enabled = addChoice.Enabled = addCase.Enabled = false;
         Title = "CertExam Studio 2.0";
         ShowSelection(null);
         editorHost.Content = welcome;
@@ -376,7 +377,7 @@ public sealed partial class MainForm : Form
         explorer.SelectedItem = active;
         if (!ReferenceEquals(selected, active)) ShowSelection(active);
         RefreshExamTitle();
-        closeExam.Enabled = saveExam.Enabled = saveAs.Enabled = saveCopy.Enabled = printExam.Enabled = addChoice.Enabled = addCase.Enabled = true;
+        importPdf.Enabled = closeExam.Enabled = saveExam.Enabled = saveAs.Enabled = saveCopy.Enabled = printExam.Enabled = addChoice.Enabled = addCase.Enabled = true;
         status.Text = System.IO.Path.GetFileName(opened.Path) ?? "New exam";
         questionCount.Text = $"Questions: {questions.Length}";
     }
