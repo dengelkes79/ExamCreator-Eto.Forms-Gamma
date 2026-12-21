@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ExamCreator_Eto.Forms;
 
-internal enum NewQuestionType { SingleChoice, MultipleChoice, SelectAndPlace, Hotspot, Dropdown, Sequencing, Matrix, FreeText, CommandLine, NetworkTopology }
+internal enum NewQuestionType { SingleChoice, MultipleChoice, SelectAndPlace, Hotspot, Dropdown, Sequencing, Matrix, FreeText, CommandLine, NetworkTopology, LogAnalysis, VulnerabilityReview, CommunicationReview }
 
 internal sealed partial class ExamDocument
 {
@@ -133,6 +133,13 @@ internal sealed partial class ExamDocument
         if (type == NewQuestionType.FreeText) question["IsFreeText"] = true;
         if (type == NewQuestionType.CommandLine) question["IsCommandLine"] = true;
         if (type == NewQuestionType.NetworkTopology) question["IsNetworkTopology"] = true;
+        if (type is NewQuestionType.LogAnalysis or NewQuestionType.VulnerabilityReview or NewQuestionType.CommunicationReview)
+            question["LogAnalysis"] = System.Text.Json.JsonSerializer.SerializeToNode(new LogAnalysisData
+            {
+                IsVulnerabilityReview = type == NewQuestionType.VulnerabilityReview,
+                IsCommunicationReview = type == NewQuestionType.CommunicationReview,
+                RcaRubric = type == NewQuestionType.LogAnalysis ? null : new LogAnalysisRca()
+            });
         if (!string.IsNullOrEmpty(caseId) && Entries("CaseStudies").Any(study => Value(study, "Id") == caseId))
             question["CaseStudyId"] = caseId;
         document["Questions"]!.AsArray().Add(question);
@@ -327,7 +334,9 @@ internal sealed partial class ExamDocument
 
     internal static string AnswerType(JsonObject item)
     {
-        if (item["LogAnalysis"] is JsonObject) return "Log analysis";
+        if (item["LogAnalysis"] is JsonObject analysis)
+            return Flag(analysis, "IsCommunicationReview") ? "Reporting and Communication Review PBQ" :
+                Flag(analysis, "IsVulnerabilityReview") ? "Vulnerability Management Review PBQ" : "Log Analysis PBQ";
         foreach (var (flag, label) in new (string, string)[]
         {
             ("IsHotArea", "Hotspot"), ("IsSelectPlace", "Select and Place"), ("IsDropdown", "Dropdown"),

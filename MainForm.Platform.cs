@@ -16,6 +16,7 @@ public sealed partial class MainForm
 {
     private Control? CreateCandidate(JsonObject question)
     {
+        if (question["LogAnalysis"] is JsonObject) return CreateReviewCandidate(question);
         if (ExamDocument.Flag(question, "IsNetworkTopology"))
         {
             return CreateNetworkCandidate(question);
@@ -35,6 +36,7 @@ public sealed partial class MainForm
 
     private Button? CreateDesignerButton(JsonObject question)
     {
+        if (question["LogAnalysis"] is JsonObject) return ActionButton("Open Review PBQ Designer...", () => OpenReviewDesigner(question));
         if (ExamDocument.Flag(question, "IsNetworkTopology"))
             return ActionButton("Open Network Topology Designer...", () => OpenNetworkTopologyDesigner(question));
         if (ExamDocument.Flag(question, "IsCommandLine"))

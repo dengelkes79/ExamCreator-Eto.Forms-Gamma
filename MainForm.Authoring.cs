@@ -136,11 +136,11 @@ public sealed partial class MainForm
         string? caseId = selected?.Data is { } caseItem ? ExamDocument.Value(caseItem,
             selected.Kind == "Case Study" ? "Id" : "CaseStudyId") : null;
 
-        using var dialog = new Dialog { Title = "New Question", ClientSize = new Size(450, 430) };
+        using var dialog = new Dialog { Title = "New Question", ClientSize = new Size(520, 530) };
         var types = new RadioButtonList
         {
             Orientation = Orientation.Vertical,
-            DataStore = new[] { "Multiple Choice (Single Select)", "Multiple Choice (Multiple Select)", "Select and Place", "Hotspot / Hot Area", "Fill in the Blank (Dropdown)", "Ordering / Sequencing", "Table / Matrix Completion", "Free Text / Short Answer", "Command-Line Simulation", "Network Topology" },
+            DataStore = new[] { "Multiple Choice (Single Select)", "Multiple Choice (Multiple Select)", "Select and Place", "Hotspot / Hot Area", "Fill in the Blank (Dropdown)", "Ordering / Sequencing", "Table / Matrix Completion", "Free Text / Short Answer", "Command-Line Simulation", "Network Topology", "Log Analysis PBQ", "Vulnerability Management Review PBQ", "Reporting and Communication Review PBQ" },
             SelectedIndex = 0
         };
         var create = ActionButton("Create Question", () =>
@@ -156,6 +156,9 @@ public sealed partial class MainForm
                 7 => NewQuestionType.FreeText,
                 8 => NewQuestionType.CommandLine,
                 9 => NewQuestionType.NetworkTopology,
+                10 => NewQuestionType.LogAnalysis,
+                11 => NewQuestionType.VulnerabilityReview,
+                12 => NewQuestionType.CommunicationReview,
                 _ => NewQuestionType.SingleChoice
             };
             var question = current.AddQuestionDraft(setId, caseId, type);
