@@ -97,7 +97,14 @@ public sealed partial class MainForm
             started = true;
             try
             {
-                await webView.EnsureCoreWebView2Async();
+                // WebView2's default profile is beside the executable (or dotnet host),
+                // which can be read-only. Store browser data in the current user's profile.
+                string userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "CertExamStudio", "Gamma", "WebView2");
+                Directory.CreateDirectory(userData);
+                var environment = await Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(userDataFolder: userData);
+                if (disposed) return;
+                await webView.EnsureCoreWebView2Async(environment);
                 if (disposed) return;
                 var core = webView.CoreWebView2;
                 const string address = "https://question-editor.invalid/editor";
